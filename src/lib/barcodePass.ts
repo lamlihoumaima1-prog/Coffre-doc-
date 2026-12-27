@@ -1,5 +1,7 @@
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
+import { VaultLanguage } from '../types/vault';
+import { pickLang } from './i18n';
 
 /**
  * Generates a cryptographically random personal access code formatted as MDV-XXXX-XXXX-XXXX.
@@ -60,7 +62,7 @@ export function buildBarcodeBars(token: string): Array<{ x: number; w: number }>
 /**
  * Exports a clean printable PNG access pass containing QR code, 1D barcode graphic, and text token.
  */
-export async function renderBarcodeCardPng(token: string, lang: 'ar' | 'fr'): Promise<Blob> {
+export async function renderBarcodeCardPng(token: string, lang: VaultLanguage): Promise<Blob> {
   const qrUrl = await generateQrDataUrl(token);
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
@@ -87,7 +89,12 @@ export async function renderBarcodeCardPng(token: string, lang: 'ar' | 'fr'): Pr
   ctx.font = 'bold 24px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(
-    lang === 'ar' ? 'خزنة وثائقي · بطاقة الدخول الشخصية' : 'MyDoc Vault · Pass d’accès',
+    pickLang(
+      lang,
+      'خزنة وثائقي · بطاقة الدخول الشخصية',
+      'MyDoc Vault · Pass d’accès',
+      'MyDoc Vault · Access Pass'
+    ),
     canvas.width / 2,
     45
   );
@@ -103,9 +110,12 @@ export async function renderBarcodeCardPng(token: string, lang: 'ar' | 'fr'): Pr
   ctx.fillStyle = '#475569';
   ctx.font = '14px sans-serif';
   ctx.fillText(
-    lang === 'ar'
-      ? 'امسح هذا الكود بار أو انسخ الرمز لفتح الخزنة'
-      : 'Scannez ce code ou copiez-le pour ouvrir le coffre',
+    pickLang(
+      lang,
+      'امسح هذا الكود بار أو انسخ الرمز لفتح الخزنة',
+      'Scannez ce code ou copiez-le pour ouvrir le coffre',
+      'Scan this code or copy the token to unlock your vault'
+    ),
     canvas.width / 2,
     392
   );

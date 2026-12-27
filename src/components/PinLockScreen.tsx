@@ -1,16 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
+  Check,
   CheckCircle2,
+  Copy,
   Delete,
   Fingerprint,
   ImageUp,
   Lock,
+  Mail,
   MapPin,
   QrCode,
+  RefreshCw,
   X,
 } from 'lucide-react';
-import { TrustedLocation } from '../types/vault';
+import { TrustedLocation, VaultLanguage } from '../types/vault';
+import { pickLang } from '../lib/i18n';
 import { hashPin } from '../lib/vaultDb';
 import {
   getCurrentCoordinates,
@@ -20,6 +26,7 @@ import {
 import {
   decodeBarcodeFromImageFile,
   decodeBarcodeFromVideoFrame,
+  generateUserBarcodeToken,
   hashBarcodeToken,
 } from '../lib/barcodePass';
 
@@ -30,7 +37,10 @@ interface PinLockScreenProps {
   requireLocationToUnlock?: boolean;
   barcodePassHash?: string | null;
   requireBarcodeToUnlock?: boolean;
-  lang: 'ar' | 'fr';
+  userEmail?: string;
+  onRequestGoogleSignIn?: () => Promise<{ email?: string | null } | null>;
+  onResetBarcode?: (newToken: string, newHash: string) => Promise<void>;
+  lang: VaultLanguage;
   onUnlock: () => void;
 }
 
@@ -41,6 +51,9 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   requireLocationToUnlock,
   barcodePassHash,
   requireBarcodeToUnlock,
+  userEmail = '',
+  onRequestGoogleSignIn,
+  onResetBarcode,
   lang,
   onUnlock,
 }) => {
@@ -54,6 +67,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   const [barcodeApproved, setBarcodeApproved] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [cameraOpen, setCameraOpen] = useState(false);
+  const [recoveryOpen, setRecoveryOpen] = useState(false);
+  const [recoveryBusy, setRecoveryBusy] = useState(false);
+  const [recoveryErr, setRecoveryErr] = useState('');
+  const [recoveredToken, setRecoveredToken] = useState('');
+  const [recoveredEmail, setRecoveredEmail] = useState('');
+  const [recoveredCopied, setRecoveredCopied] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const scanCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -78,9 +97,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
   const checkLocationAndUnlock = useCallback(async () => {
     if (needsBarcode && !barcodeApproved) {
       setErrorMsg(
-        lang === 'ar'
-          ? 'يلزم أولاً مسح أو إدخال كود بار المستخدم الخاص بك.'
-          : 'Code-barres personnel requis en premier.'
+        pickLang(
+          lang,
+          'يلزم أولاً مسح أو إدخال كود بار المستخدم الخاص بك.',
+          'Code-barres personnel requis en premier.',
+          'Personal barcode scan or entry is required first.'
+        )
       );
       return;
     }
@@ -97,18 +119,24 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         );
         if (dist > trustedLocation.radiusKm) {
           setErrorMsg(
-            lang === 'ar'
-              ? `أنت خارج النطاق الجغرافي المسموح (${dist.toFixed(1)} كم)`
-              : `Hors de la zone de confiance (${dist.toFixed(1)} km)`
+            pickLang(
+              lang,
+              `أنت خارج النطاق الجغرافي المسموح (${dist.toFixed(1)} كم)`,
+              `Hors de la zone de confiance (${dist.toFixed(1)} km)`,
+              `Outside trusted zone (${dist.toFixed(1)} km)`
+            )
           );
           setChecking(false);
           return;
         }
       } catch {
         setErrorMsg(
-          lang === 'ar'
-            ? 'يتطلب فتح الخزنة السماح بالتحقق من الموقع الجغرافي (GPS)'
-            : 'Vérification GPS requise pour déverrouiller'
+          pickLang(
+            lang,
+            'يتطلب فتح الخزنة السماح بالتحقق من الموقع الجغرافي (GPS)',
+            'Vérification GPS requise pour déverrouiller',
+            'GPS verification is required to unlock'
+          )
         );
         setChecking(false);
         return;
@@ -194,9 +222,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
         timerId = window.setTimeout(scanFrame, 250);
       } catch {
         setErrorMsg(
-          lang === 'ar'
-            ? 'تعذر فتح الكاميرا — يمكنك رفع صورة الكود بار أو لصق الرمز المنسوخ.'
-            : 'Caméra indisponible — importez l’image QR ou collez le code.'
+          pickLang(
+            lang,
+            'تعذر فتح الكاميرا — يمكنك رفع صورة الكود بار أو لصق الرمز المنسوخ.',
+            'Caméra indisponible — importez l’image QR ou collez le code.',
+            'Camera unavailable — upload the QR image or paste the code.'
+          )
         );
         setCameraOpen(false);
       }
@@ -217,9 +248,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     const ok = await verifyCandidateBarcode(barcodeInput);
     if (!ok) {
       setErrorMsg(
-        lang === 'ar'
-          ? 'كود بار الدخول غير صحيح، تحقق من الرمز المنسوخ.'
-          : 'Code-barres invalide.'
+        pickLang(
+          lang,
+          'كود بار الدخول غير صحيح، تحقق من الرمز المنسوخ.',
+          'Code-barres invalide.',
+          'Invalid barcode.'
+        )
       );
     }
   };
@@ -230,26 +264,113 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
       const decoded = await decodeBarcodeFromImageFile(file);
       if (!decoded) {
         setErrorMsg(
-          lang === 'ar'
-            ? 'لم يتم العثور على رمز QR واضح داخل الصورة.'
-            : 'Aucun code QR détecté dans l’image.'
+          pickLang(
+            lang,
+            'لم يتم العثور على رمز QR واضح داخل الصورة.',
+            'Aucun code QR détecté dans l’image.',
+            'No clear QR code found in the image.'
+          )
         );
         return;
       }
       const ok = await verifyCandidateBarcode(decoded);
       if (!ok) {
         setErrorMsg(
-          lang === 'ar'
-            ? 'بطاقة الكود بار هذه لا تطابق مفتاح الخزنة.'
-            : 'Ce code-barres ne correspond pas.'
+          pickLang(
+            lang,
+            'بطاقة الكود بار هذه لا تطابق مفتاح الخزنة.',
+            'Ce code-barres ne correspond pas.',
+            'This barcode card does not match the vault key.'
+          )
         );
       }
     } catch {
       setErrorMsg(
-        lang === 'ar' ? 'تعذر قراءة صورة الكود بار.' : 'Impossible de lire l’image.'
+        pickLang(lang, 'تعذر قراءة صورة الكود بار.', 'Impossible de lire l’image.', 'Could not read barcode image.')
       );
     }
   };
+
+  const handleRecoverBarcodeViaGoogle = async () => {
+    if (!onRequestGoogleSignIn || !onResetBarcode || recoveryBusy) return;
+    setRecoveryBusy(true);
+    setRecoveryErr('');
+    try {
+      const result = await onRequestGoogleSignIn();
+      const verified = (result?.email || '').trim().toLowerCase();
+      if (!verified) {
+        setRecoveryErr(
+          pickLang(
+            lang,
+            'لم يتم التحقق من حساب Google. حاول مرة أخرى.',
+            'Compte Google non vérifié. Réessayez.',
+            'Google account not verified. Please try again.'
+          )
+        );
+        return;
+      }
+      const savedNormalized = userEmail.trim().toLowerCase();
+      if (savedNormalized && verified !== savedNormalized) {
+        setRecoveryErr(
+          pickLang(
+            lang,
+            `حساب Google هذا لا يطابق الإيميل المسجل في الخزنة (${userEmail}).`,
+            `Ce compte Google ne correspond pas à l’e-mail enregistré (${userEmail}).`,
+            `This Google account does not match the registered email (${userEmail}).`
+          )
+        );
+        return;
+      }
+      const freshToken = generateUserBarcodeToken();
+      const freshHash = await hashBarcodeToken(freshToken);
+      await onResetBarcode(freshToken, freshHash);
+      setRecoveredToken(freshToken);
+      setRecoveredEmail(result?.email || userEmail);
+      setBarcodeInput(freshToken);
+      setErrorMsg('');
+      stopCamera();
+    } catch {
+      setRecoveryErr(
+        pickLang(
+          lang,
+          'تعذر إتمام التحقق بحساب Google.',
+          'Échec de la vérification Google.',
+          'Google verification failed.'
+        )
+      );
+    } finally {
+      setRecoveryBusy(false);
+    }
+  };
+
+  const handleCopyRecovered = async () => {
+    if (!recoveredToken) return;
+    try {
+      await navigator.clipboard.writeText(recoveredToken);
+      setRecoveredCopied(true);
+      setTimeout(() => setRecoveredCopied(false), 2000);
+    } catch {
+      // ignore clipboard error
+    }
+  };
+
+  const recoveryMailtoHref = recoveredToken
+    ? `mailto:${encodeURIComponent(recoveredEmail || userEmail)}?subject=${encodeURIComponent(
+        pickLang(
+          lang,
+          'كود بار الدخول الجديد - خزنة وثائقي',
+          'Nouveau code-barres MyDoc Vault',
+          'New MyDoc Vault Barcode Pass'
+        )
+      )}&body=${encodeURIComponent(
+        pickLang(
+          lang,
+          `تم استرجاع وتوليد كود بار جديد لخزنتك:\n\n${recoveredToken}\n\nتم إلغاء الكود القديم تلقائياً. احتفظ بهذه الرسالة في مكان آمن.`,
+          `Un nouveau code-barres a été généré pour votre coffre :\n\n${recoveredToken}\n\nL’ancien code est désactivé. Gardez cet e-mail en lieu sûr.`,
+          `A new access barcode has been generated for your vault:\n\n${recoveredToken}\n\nThe old code has been revoked. Keep this email safe.`
+        )
+      )}`
+    : '#';
 
   const handlePress = async (digit: string) => {
     if (digits.length >= 4 || checking) return;
@@ -262,7 +383,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
       if (hashed === expectedPinHash) {
         await checkLocationAndUnlock();
       } else {
-        setErrorMsg(lang === 'ar' ? 'الرمز غير صحيح، حاول مرة أخرى' : 'Code PIN incorrect');
+        setErrorMsg(pickLang(lang, 'الرمز غير صحيح، حاول مرة أخرى', 'Code PIN incorrect', 'Incorrect PIN, try again'));
         setTimeout(() => {
           setDigits('');
         }, 450);
@@ -283,9 +404,12 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     } catch {
       setChecking(false);
       setErrorMsg(
-        lang === 'ar'
-          ? 'تعذر التحقق من البصمة، استخدم رمز الحماية.'
-          : 'Échec biométrique, utilisez le code PIN.'
+        pickLang(
+          lang,
+          'تعذر التحقق من البصمة، استخدم رمز الحماية.',
+          'Échec biométrique, utilisez le code PIN.',
+          'Biometric check failed, please use PIN.'
+        )
       );
     }
   };
@@ -304,23 +428,26 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
           <Lock className="h-6 w-6" />
         </div>
         <h1 className="mt-4 text-xl font-bold text-slate-900 dark:text-white">
-          {lang === 'ar' ? 'الخزنة مقفلة' : 'Coffre verrouillé'}
+          {pickLang(lang, 'الخزنة مقفلة', 'Coffre verrouillé', 'Vault locked')}
         </h1>
 
         {requireLocationToUnlock && trustedLocation && (
           <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-teal-700 dark:text-teal-400">
             <MapPin className="h-3.5 w-3.5" />
             <span>
-              {lang === 'ar'
-                ? `قفل الموقع مفعل (نطاق ${trustedLocation.radiusKm} كم)`
-                : `Verrouillage GPS actif (${trustedLocation.radiusKm} km)`}
+              {pickLang(
+                lang,
+                `قفل الموقع مفعل (نطاق ${trustedLocation.radiusKm} كم)`,
+                `Verrouillage GPS actif (${trustedLocation.radiusKm} km)`,
+                `GPS lock active (${trustedLocation.radiusKm} km radius)`
+              )}
             </span>
           </p>
         )}
 
         {/* User Barcode Pass Gate */}
         {needsBarcode && (
-          <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 text-right dark:border-slate-800 dark:bg-slate-900">
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 text-start dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <QrCode
@@ -328,12 +455,8 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                 />
                 <span className="text-xs font-bold text-slate-900 dark:text-white">
                   {barcodeApproved
-                    ? lang === 'ar'
-                      ? 'تم التحقق من كود بار المستخدم'
-                      : 'Code-barres validé'
-                    : lang === 'ar'
-                      ? 'امسح أو الصق كود بار الدخول'
-                      : 'Scannez ou collez votre code-barres'}
+                    ? pickLang(lang, 'تم التحقق من كود بار المستخدم', 'Code-barres validé', 'Barcode verified')
+                    : pickLang(lang, 'امسح أو الصق كود بار الدخول', 'Scannez ou collez votre code-barres', 'Scan or paste your access barcode')}
                 </span>
               </div>
               {barcodeApproved && <CheckCircle2 className="h-4 w-4 text-emerald-600" />}
@@ -354,7 +477,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     type="submit"
                     className="min-h-[40px] rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white hover:bg-teal-800"
                   >
-                    {lang === 'ar' ? 'دخول' : 'OK'}
+                    {pickLang(lang, 'دخول', 'OK', 'OK')}
                   </button>
                 </form>
 
@@ -375,12 +498,8 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     {cameraOpen ? <X className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
                     <span>
                       {cameraOpen
-                        ? lang === 'ar'
-                          ? 'إغلاق الكاميرا'
-                          : 'Fermer'
-                        : lang === 'ar'
-                          ? 'مسح بالكاميرا'
-                          : 'Caméra QR'}
+                        ? pickLang(lang, 'إغلاق الكاميرا', 'Fermer', 'Close camera')
+                        : pickLang(lang, 'مسح بالكاميرا', 'Caméra QR', 'QR Camera')}
                     </span>
                   </button>
                   <button
@@ -389,7 +508,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <ImageUp className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'صورة الكود بار' : 'Image QR'}</span>
+                    <span>{pickLang(lang, 'صورة الكود بار', 'Image QR', 'QR Image')}</span>
                   </button>
                 </div>
 
@@ -402,6 +521,157 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                       className="h-44 w-full object-cover"
                     />
                     <canvas ref={scanCanvasRef} className="hidden" />
+                  </div>
+                )}
+
+                {/* Lost barcode recovery via Google verification & email */}
+                {onRequestGoogleSignIn && onResetBarcode && (
+                  <div className="border-t border-slate-100 pt-2.5 dark:border-slate-800">
+                    {!recoveryOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecoveryOpen(true);
+                          setRecoveryErr('');
+                        }}
+                        className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 text-[11px] font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+                      >
+                        <Mail className="h-3.5 w-3.5" />
+                        <span>
+                          {pickLang(
+                            lang,
+                            'ضاع الكود بار؟ استرجاع وإرسال للإيميل',
+                            'Code-barres perdu ? Récupérer par e-mail',
+                            'Lost barcode? Recover via email'
+                          )}
+                        </span>
+                      </button>
+                    ) : !recoveredToken ? (
+                      <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3 dark:border-amber-900/60 dark:bg-amber-950/40">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-amber-950 dark:text-amber-100">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                            <span>
+                              {pickLang(
+                                lang,
+                                userEmail
+                                  ? `لتوليد كود بار جديد وإرساله لإيميلك (${userEmail})، أكّد هويتك عبر حساب Google.`
+                                  : 'لتوليد كود بار جديد وإرساله لإيميلك، أكّد هويتك عبر حساب Google.',
+                                userEmail
+                                  ? `Pour générer un nouveau code et l’envoyer à ${userEmail}, vérifiez votre compte Google.`
+                                  : 'Pour générer un nouveau code et l’envoyer par e-mail, vérifiez votre compte Google.',
+                                userEmail
+                                  ? `Verify your Google account (${userEmail}) to generate a new barcode and email it to yourself.`
+                                  : 'Verify your Google account to generate a new barcode and email it to yourself.'
+                              )}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setRecoveryOpen(false)}
+                            aria-label={pickLang(lang, 'إغلاق', 'Fermer', 'Close')}
+                            className="rounded-lg p-1 text-amber-800 hover:bg-amber-100 dark:text-amber-300"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {recoveryErr && (
+                          <p className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 dark:bg-rose-950/70 dark:text-rose-200">
+                            {recoveryErr}
+                          </p>
+                        )}
+
+                        <button
+                          type="button"
+                          disabled={recoveryBusy}
+                          onClick={() => void handleRecoverBarcodeViaGoogle()}
+                          className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-teal-700 dark:hover:bg-teal-600"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${recoveryBusy ? 'animate-spin' : ''}`} />
+                          <span>
+                            {pickLang(
+                              lang,
+                              'تحقق بـ Google وتوليد كود جديد',
+                              'Vérifier Google et régénérer',
+                              'Verify Google & generate new code'
+                            )}
+                          </span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-3 dark:border-emerald-900/60 dark:bg-emerald-950/40">
+                        <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+                          {pickLang(
+                            lang,
+                            'تم توليد كود بار جديد وإلغاء القديم:',
+                            'Nouveau code-barres généré :',
+                            'New barcode generated (old revoked):'
+                          )}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white px-2.5 py-2 dark:border-emerald-800 dark:bg-slate-900">
+                          <code
+                            dir="ltr"
+                            className="font-mono-nums text-xs font-extrabold tracking-wider text-slate-900 dark:text-white"
+                          >
+                            {recoveredToken}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyRecovered()}
+                            className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
+                          >
+                            {recoveredCopied ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
+                            <span>{pickLang(lang, 'نسخ', 'Copier', 'Copy')}</span>
+                          </button>
+                        </div>
+
+                        <a
+                          href={recoveryMailtoHref}
+                          className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 text-xs font-bold text-white hover:bg-teal-800"
+                        >
+                          <Mail className="h-4 w-4" />
+                          <span>
+                            {pickLang(
+                              lang,
+                              'إرسال الكود الجديد للإيميل',
+                              'Envoyer le nouveau code par e-mail',
+                              'Email the new code'
+                            )}
+                          </span>
+                        </a>
+
+                        <p className="text-[10.5px] leading-snug text-emerald-800 dark:text-emerald-300">
+                          {pickLang(
+                            lang,
+                            'سيفتح تطبيق الإيميل برسالة جاهزة إلى بريدك لحفظ الكود الجديد.',
+                            'Votre application e-mail s’ouvrira avec le message prêt à envoyer.',
+                            'Opens your email app with a ready draft addressed to your email.'
+                          )}
+                        </p>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBarcodeApproved(true);
+                            setErrorMsg('');
+                            if (!expectedPinHash && !biometricCredentialId && !requireLocationToUnlock) {
+                              onUnlock();
+                            }
+                          }}
+                          className="flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>
+                            {pickLang(lang, 'متابعة فتح الخزنة', 'Continuer vers le coffre', 'Continue to unlock')}
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -447,7 +717,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     disabled={checking}
                     onClick={handleBiometricUnlock}
                     className="flex h-16 w-full items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-700 transition-transform active:scale-95 hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-300"
-                    title={lang === 'ar' ? 'فتح بالبصمة' : 'Biométrie'}
+                    title={pickLang(lang, 'فتح بالبصمة', 'Biométrie', 'Biometrics')}
                   >
                     <Fingerprint className="h-6 w-6" />
                   </button>
@@ -485,12 +755,8 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
               <Fingerprint className="h-5 w-5" />
               <span>
                 {checking
-                  ? lang === 'ar'
-                    ? 'جاري التحقق...'
-                    : 'Vérification...'
-                  : lang === 'ar'
-                    ? 'فتح بالبصمة / Face ID'
-                    : 'Déverrouiller par biométrie'}
+                  ? pickLang(lang, 'جاري التحقق...', 'Vérification...', 'Verifying...')
+                  : pickLang(lang, 'فتح بالبصمة / Face ID', 'Déverrouiller par biométrie', 'Unlock with Biometrics')}
               </span>
             </button>
           </div>
@@ -504,7 +770,7 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
               onClick={checkLocationAndUnlock}
               className="min-h-[50px] w-full rounded-2xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800"
             >
-              {lang === 'ar' ? 'الدخول إلى الخزنة الآن' : 'Entrer dans le coffre'}
+              {pickLang(lang, 'الدخول إلى الخزنة الآن', 'Entrer dans le coffre', 'Enter the vault now')}
             </button>
           </div>
         )}

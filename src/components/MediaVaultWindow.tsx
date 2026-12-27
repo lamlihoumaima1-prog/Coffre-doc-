@@ -13,8 +13,9 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { StorageLocationMode, VaultDocument, VaultFolder } from '../types/vault';
+import { StorageLocationMode, VaultDocument, VaultFolder, VaultLanguage } from '../types/vault';
 import { formatBytes, formatDateShort } from '../lib/formatters';
+import { getLocalizedFolderName, pickLang } from '../lib/i18n';
 
 export type MediaWindowKind = 'photos' | 'video' | 'audio';
 
@@ -23,7 +24,7 @@ interface MediaVaultWindowProps {
   documents: VaultDocument[];
   folders: VaultFolder[];
   storageMode: StorageLocationMode;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onSaveToVault: (doc: VaultDocument, shareToCloudAfterSave?: boolean) => Promise<void>;
   onOpenDocument: (doc: VaultDocument) => void;
   onDeleteDocument: (docId: string) => Promise<void>;
@@ -61,7 +62,7 @@ interface MediaCardPreviewProps {
   doc: VaultDocument;
   kind: MediaWindowKind;
   folderName: string;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onOpen: () => void;
   onDelete: () => void;
 }
@@ -125,7 +126,7 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
           <button
             type="button"
             onClick={onOpen}
-            aria-label={lang === 'ar' ? 'فتح التفاصيل' : 'Ouvrir'}
+            aria-label={pickLang(lang, 'فتح التفاصيل', 'Ouvrir', 'Open')}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
             <Eye className="h-4 w-4" />
@@ -136,13 +137,13 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
               onClick={onDelete}
               className="min-h-[40px] shrink-0 whitespace-nowrap rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
             >
-              {lang === 'ar' ? 'تأكيد الحذف' : 'Confirmer'}
+              {pickLang(lang, 'تأكيد الحذف', 'Confirmer', 'Confirm')}
             </button>
           ) : (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              aria-label={lang === 'ar' ? 'حذف' : 'Supprimer'}
+              aria-label={pickLang(lang, 'حذف', 'Supprimer', 'Delete')}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
             >
               <Trash2 className="h-4 w-4" />
@@ -189,7 +190,7 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
               className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-slate-100 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Eye className="h-3.5 w-3.5" />
-              <span>{lang === 'ar' ? 'عرض ومشاركة' : 'Ouvrir & partager'}</span>
+              <span>{pickLang(lang, 'عرض ومشاركة', 'Ouvrir & partager', 'Open & share')}</span>
             </button>
             {confirmDelete ? (
               <button
@@ -197,13 +198,13 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
                 onClick={onDelete}
                 className="min-h-[40px] whitespace-nowrap rounded-xl bg-rose-600 px-3 text-xs font-bold text-white hover:bg-rose-700"
               >
-                {lang === 'ar' ? 'تأكيد' : 'Supprimer'}
+                {pickLang(lang, 'تأكيد', 'Supprimer', 'Delete')}
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => setConfirmDelete(true)}
-                aria-label={lang === 'ar' ? 'حذف' : 'Supprimer'}
+                aria-label={pickLang(lang, 'حذف', 'Supprimer', 'Delete')}
                 className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400 dark:hover:bg-rose-950/40"
               >
                 <Trash2 className="h-4 w-4" />
@@ -263,7 +264,7 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
             className="inline-flex min-h-[36px] flex-1 items-center justify-center gap-1 rounded-xl bg-slate-100 px-2.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Eye className="h-3.5 w-3.5" />
-            <span>{lang === 'ar' ? 'فتح' : 'Ouvrir'}</span>
+            <span>{pickLang(lang, 'فتح', 'Ouvrir', 'Open')}</span>
           </button>
           {confirmDelete ? (
             <button
@@ -271,13 +272,13 @@ const MediaCardPreview: React.FC<MediaCardPreviewProps> = ({
               onClick={onDelete}
               className="min-h-[36px] whitespace-nowrap rounded-xl bg-rose-600 px-2.5 text-[11px] font-bold text-white"
             >
-              {lang === 'ar' ? 'حذف' : 'Oui'}
+              {pickLang(lang, 'حذف', 'Oui', 'Confirm')}
             </button>
           ) : (
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
-              aria-label={lang === 'ar' ? 'حذف' : 'Supprimer'}
+              aria-label={pickLang(lang, 'حذف', 'Supprimer', 'Delete')}
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-rose-600 hover:bg-rose-50 dark:border-slate-700 dark:text-rose-400"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -411,16 +412,10 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
         const cleanTitle =
           file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ') ||
           (kind === 'photos'
-            ? lang === 'ar'
-              ? 'صورة'
-              : 'Photo'
+            ? pickLang(lang, 'صورة', 'Photo', 'Photo')
             : kind === 'video'
-              ? lang === 'ar'
-                ? 'فيديو'
-                : 'Vidéo'
-              : lang === 'ar'
-                ? 'تسجيل صوتي'
-                : 'Audio');
+              ? pickLang(lang, 'فيديو', 'Vidéo', 'Video')
+              : pickLang(lang, 'تسجيل صوتي', 'Audio', 'Audio'));
 
         await onSaveToVault({
           id: `doc-${now}-${Math.random().toString(36).slice(2, 8)}`,
@@ -440,15 +435,23 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
       if (savedCount > 1) {
         onNotify(
           'ok',
-          lang === 'ar'
-            ? `تم حفظ ${savedCount} ملفات في الخزنة`
-            : `${savedCount} fichiers enregistrés dans le coffre`
+          pickLang(
+            lang,
+            `تم حفظ ${savedCount} ملفات في الخزنة`,
+            `${savedCount} fichiers enregistrés dans le coffre`,
+            `${savedCount} files saved to vault`
+          )
         );
       }
     } catch {
       onNotify(
         'err',
-        lang === 'ar' ? 'تعذر حفظ الملفات في الخزنة' : 'Erreur lors de la sauvegarde'
+        pickLang(
+          lang,
+          'تعذر حفظ الملفات في الخزنة',
+          'Erreur lors de la sauvegarde',
+          'Failed to save files to vault'
+        )
       );
     } finally {
       setBusy(false);
@@ -459,9 +462,12 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'التسجيل المباشر غير مدعوم في هذا المتصفح، يمكنك إضافة الملف من الجهاز.'
-          : 'Enregistrement direct non pris en charge par ce navigateur.'
+        pickLang(
+          lang,
+          'التسجيل المباشر غير مدعوم في هذا المتصفح، يمكنك إضافة الملف من الجهاز.',
+          'Enregistrement direct non pris en charge par ce navigateur.',
+          'Live recording is not supported on this browser.'
+        )
       );
       return;
     }
@@ -523,12 +529,18 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
         const now = Date.now();
         const defaultTitle =
           mode === 'video'
-            ? lang === 'ar'
-              ? `فيديو مسجل ${formatDateShort(now, lang)}`
-              : `Vidéo ${formatDateShort(now, lang)}`
-            : lang === 'ar'
-              ? `تسجيل صوتي ${formatDateShort(now, lang)}`
-              : `Audio ${formatDateShort(now, lang)}`;
+            ? pickLang(
+                lang,
+                `فيديو مسجل ${formatDateShort(now, lang)}`,
+                `Vidéo ${formatDateShort(now, lang)}`,
+                `Video ${formatDateShort(now, lang)}`
+              )
+            : pickLang(
+                lang,
+                `تسجيل صوتي ${formatDateShort(now, lang)}`,
+                `Audio ${formatDateShort(now, lang)}`,
+                `Audio ${formatDateShort(now, lang)}`
+              );
 
         const finalTitle = titleSnapshot || defaultTitle;
         const destFolder = targetFolderId || folders[0]?.id || 'vault-media';
@@ -551,7 +563,12 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
         } catch {
           onNotify(
             'err',
-            lang === 'ar' ? 'تعذر حفظ التسجيل' : 'Erreur lors de la sauvegarde'
+            pickLang(
+              lang,
+              'تعذر حفظ التسجيل',
+              'Erreur lors de la sauvegarde',
+              'Failed to save recording'
+            )
           );
         }
       };
@@ -564,9 +581,12 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
       stopStreamAndTimer();
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'يرجى السماح بالوصول إلى الميكروفون أو الكاميرا للتسجيل.'
-          : 'Autorisez l’accès au micro ou à la caméra pour enregistrer.'
+        pickLang(
+          lang,
+          'يرجى السماح بالوصول إلى الميكروفون أو الكاميرا للتسجيل.',
+          'Autorisez l’accès au micro ou à la caméra pour enregistrer.',
+          'Allow microphone or camera access to record.'
+        )
       );
     }
   };
@@ -592,35 +612,47 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
       ? {
           titleAr: 'خزنة الصور',
           titleFr: 'Coffre Photos',
+          titleEn: 'Photo Vault',
           descAr: 'التقط صوراً أو استوردها واحفظها بأمان داخل هاتفك بدون إنترنت.',
           descFr: 'Capturez et conservez vos photos hors-ligne dans votre coffre.',
+          descEn: 'Capture and keep your photos offline safely inside your vault.',
           countAr: `${windowDocs.length} صور`,
           countFr: `${windowDocs.length} photos`,
+          countEn: `${windowDocs.length} photos`,
           emptyAr: 'لا توجد صور محفوظة بعد. التقط صورة أو استورد صوراً من هاتفك.',
           emptyFr: 'Aucune photo enregistrée pour le moment.',
+          emptyEn: 'No photos saved yet. Take a photo or import from your device.',
           accept: 'image/*',
         }
       : kind === 'video'
         ? {
             titleAr: 'خزنة الفيديو',
             titleFr: 'Coffre Vidéo',
+            titleEn: 'Video Vault',
             descAr: 'سجّل مقاطع الفيديو أو أضف فيديوهات من جهازك لتعمل أوفلاين.',
             descFr: 'Enregistrez ou importez vos vidéos pour les lire hors-ligne.',
+            descEn: 'Record or import your videos to play them anytime offline.',
             countAr: `${windowDocs.length} فيديوهات`,
             countFr: `${windowDocs.length} vidéos`,
+            countEn: `${windowDocs.length} videos`,
             emptyAr: 'لا توجد فيديوهات محفوظة بعد. سجّل فيديو أو أضفه من جهازك.',
             emptyFr: 'Aucune vidéo enregistrée pour le moment.',
+            emptyEn: 'No videos saved yet. Record or import one from your device.',
             accept: 'video/*',
           }
         : {
             titleAr: 'خزنة الأوديو',
             titleFr: 'Coffre Audio',
+            titleEn: 'Audio Vault',
             descAr: 'سجّل ملاحظاتك الصوتية أو أضف ملفات الأوديو في خزنتك الأوفلاين.',
             descFr: 'Enregistrez vos mémos vocaux ou importez vos fichiers audio.',
+            descEn: 'Record voice memos or import audio files into your offline vault.',
             countAr: `${windowDocs.length} ملفات صوتية`,
             countFr: `${windowDocs.length} fichiers audio`,
+            countEn: `${windowDocs.length} audio files`,
             emptyAr: 'لا توجد ملفات أوديو محفوظة بعد. ابدأ تسجيلاً صوتياً أو استورد ملفاً.',
             emptyFr: 'Aucun fichier audio enregistré pour le moment.',
+            emptyEn: 'No audio files saved yet. Start recording or import an audio file.',
             accept: 'audio/*',
           };
 
@@ -630,13 +662,13 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
       <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-5 lg:flex-row lg:items-end dark:border-slate-800">
         <div>
           <h1 className="font-display text-2xl font-bold text-slate-900 sm:text-3xl dark:text-white">
-            {lang === 'ar' ? meta.titleAr : meta.titleFr}
+            {pickLang(lang, meta.titleAr, meta.titleFr, meta.titleEn)}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            {lang === 'ar' ? meta.descAr : meta.descFr}
+            {pickLang(lang, meta.descAr, meta.descFr, meta.descEn)}
           </p>
           <p className="font-mono-nums mt-1.5 text-xs font-semibold text-slate-500 dark:text-slate-400">
-            {lang === 'ar' ? meta.countAr : meta.countFr} · {formatBytes(totalBytes)}
+            {pickLang(lang, meta.countAr, meta.countFr, meta.countEn)} · {formatBytes(totalBytes)}
           </p>
         </div>
 
@@ -651,7 +683,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
               >
                 <Camera className="h-4 w-4 shrink-0" />
-                <span>{lang === 'ar' ? 'تصوير بالكاميرا' : 'Prendre une photo'}</span>
+                <span>{pickLang(lang, 'تصوير بالكاميرا', 'Prendre une photo', 'Take photo')}</span>
               </button>
               <button
                 type="button"
@@ -660,7 +692,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
               >
                 <Upload className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                <span>{lang === 'ar' ? 'إضافة صور من الهاتف' : 'Importer photos'}</span>
+                <span>{pickLang(lang, 'إضافة صور من الهاتف', 'Importer photos', 'Import photos')}</span>
               </button>
             </>
           )}
@@ -675,7 +707,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                   className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
                 >
                   <Video className="h-4 w-4 shrink-0" />
-                  <span>{lang === 'ar' ? 'تسجيل فيديو مباشر' : 'Filmer en direct'}</span>
+                  <span>{pickLang(lang, 'تسجيل فيديو مباشر', 'Filmer en direct', 'Record video')}</span>
                 </button>
               )}
               <button
@@ -685,7 +717,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
               >
                 <Camera className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                <span>{lang === 'ar' ? 'كاميرا الهاتف' : 'Caméra'}</span>
+                <span>{pickLang(lang, 'كاميرا الهاتف', 'Caméra', 'Camera')}</span>
               </button>
               <button
                 type="button"
@@ -694,7 +726,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
               >
                 <Upload className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                <span>{lang === 'ar' ? 'إضافة فيديو' : 'Importer vidéo'}</span>
+                <span>{pickLang(lang, 'إضافة فيديو', 'Importer vidéo', 'Import video')}</span>
               </button>
             </>
           )}
@@ -709,7 +741,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                   className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
                 >
                   <Mic className="h-4 w-4 shrink-0" />
-                  <span>{lang === 'ar' ? 'تسجيل صوتي جديد' : 'Enregistrer un audio'}</span>
+                  <span>{pickLang(lang, 'تسجيل صوتي جديد', 'Enregistrer un audio', 'Record audio')}</span>
                 </button>
               )}
               <button
@@ -719,7 +751,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:hover:bg-slate-800"
               >
                 <Upload className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                <span>{lang === 'ar' ? 'إضافة أوديو من الهاتف' : 'Importer audio'}</span>
+                <span>{pickLang(lang, 'إضافة أوديو من الهاتف', 'Importer audio', 'Import audio')}</span>
               </button>
             </>
           )}
@@ -736,12 +768,8 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
               </span>
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
                 {recordingKind === 'video'
-                  ? lang === 'ar'
-                    ? 'جاري تسجيل الفيديو...'
-                    : 'Enregistrement vidéo...'
-                  : lang === 'ar'
-                    ? 'جاري تسجيل الصوت...'
-                    : 'Enregistrement audio...'}
+                  ? pickLang(lang, 'جاري تسجيل الفيديو...', 'Enregistrement vidéo...', 'Recording video...')
+                  : pickLang(lang, 'جاري تسجيل الصوت...', 'Enregistrement audio...', 'Recording audio...')}
               </span>
             </div>
 
@@ -752,12 +780,12 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800"
               >
                 <Square className="h-3.5 w-3.5 fill-current" />
-                <span>{lang === 'ar' ? 'إيقاف وحفظ' : 'Arrêter et enregistrer'}</span>
+                <span>{pickLang(lang, 'إيقاف وحفظ', 'Arrêter et enregistrer', 'Stop & save')}</span>
               </button>
               <button
                 type="button"
                 onClick={cancelRecording}
-                aria-label={lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                aria-label={pickLang(lang, 'إلغاء', 'Annuler', 'Cancel')}
                 className="flex h-[42px] w-[42px] items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
               >
                 <X className="h-4 w-4" />
@@ -769,11 +797,12 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
             type="text"
             value={recordTitle}
             onChange={(e) => setRecordTitle(e.target.value)}
-            placeholder={
-              lang === 'ar'
-                ? 'اكتب اسماً للتسجيل (اختياري)...'
-                : 'Nom de l’enregistrement (optionnel)...'
-            }
+            placeholder={pickLang(
+              lang,
+              'اكتب اسماً للتسجيل (اختياري)...',
+              'Nom de l’enregistrement (optionnel)...',
+              'Recording title (optional)...'
+            )}
             className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
           />
 
@@ -796,16 +825,14 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={
-              lang === 'ar' ? 'ابحث في هذه الخزنة...' : 'Rechercher ici...'
-            }
+            placeholder={pickLang(lang, 'ابحث في هذه الخزنة...', 'Rechercher ici...', 'Search here...')}
             className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white pr-10 pl-4 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
           />
         </div>
 
         <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-slate-900">
           <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {lang === 'ar' ? 'تصفية:' : 'Filtre:'}
+            {pickLang(lang, 'تصفية:', 'Filtre :', 'Filter:')}
           </span>
           <select
             value={filterFolderId}
@@ -813,11 +840,11 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
             className="min-h-[42px] w-full bg-transparent text-xs font-bold text-slate-900 outline-none dark:text-white"
           >
             <option value="all">
-              {lang === 'ar' ? 'جميع الملفات' : 'Tous les dossiers'}
+              {pickLang(lang, 'جميع الملفات', 'Tous les dossiers', 'All folders')}
             </option>
             {folders.map((f) => (
               <option key={f.id} value={f.id}>
-                {lang === 'ar' ? f.nameAr : f.nameFr}
+                {getLocalizedFolderName(f, lang)}
               </option>
             ))}
           </select>
@@ -826,7 +853,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
         <label className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 dark:border-slate-800 dark:bg-slate-900">
           <FolderOpen className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
           <span className="shrink-0 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            {lang === 'ar' ? 'الحفظ في:' : 'Enregistrer:'}
+            {pickLang(lang, 'الحفظ في:', 'Enregistrer :', 'Save in:')}
           </span>
           <select
             value={targetFolderId}
@@ -834,19 +861,19 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
             className="min-h-[42px] w-full bg-transparent text-xs font-bold text-slate-900 outline-none dark:text-white"
           >
             {personalFolders.length > 0 && (
-              <optgroup label={lang === 'ar' ? 'البارتيكلي' : 'Particulier'}>
+              <optgroup label={pickLang(lang, 'البارتيكلي', 'Particulier', 'Personal')}>
                 {personalFolders.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {lang === 'ar' ? f.nameAr : f.nameFr}
+                    {getLocalizedFolderName(f, lang)}
                   </option>
                 ))}
               </optgroup>
             )}
             {proFolders.length > 0 && (
-              <optgroup label={lang === 'ar' ? 'البروفيسيونال' : 'Pro'}>
+              <optgroup label={pickLang(lang, 'البروفيسيونال', 'Pro', 'Business')}>
                 {proFolders.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {lang === 'ar' ? f.nameAr : f.nameFr}
+                    {getLocalizedFolderName(f, lang)}
                   </option>
                 ))}
               </optgroup>
@@ -893,12 +920,8 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
           )}
           <p className="mt-3 max-w-md text-sm font-semibold text-slate-700 dark:text-slate-200">
             {searchQuery.trim()
-              ? lang === 'ar'
-                ? 'لا توجد نتائج مطابقة للبحث.'
-                : 'Aucun résultat trouvé.'
-              : lang === 'ar'
-                ? meta.emptyAr
-                : meta.emptyFr}
+              ? pickLang(lang, 'لا توجد نتائج مطابقة للبحث.', 'Aucun résultat trouvé.', 'No matching results.')
+              : pickLang(lang, meta.emptyAr, meta.emptyFr, meta.emptyEn)}
           </p>
         </div>
       ) : kind === 'audio' ? (
@@ -910,7 +933,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 key={doc.id}
                 doc={doc}
                 kind="audio"
-                folderName={folder ? (lang === 'ar' ? folder.nameAr : folder.nameFr) : ''}
+                folderName={folder ? getLocalizedFolderName(folder, lang) : ''}
                 lang={lang}
                 onOpen={() => onOpenDocument(doc)}
                 onDelete={() => void onDeleteDocument(doc.id)}
@@ -927,7 +950,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 key={doc.id}
                 doc={doc}
                 kind="video"
-                folderName={folder ? (lang === 'ar' ? folder.nameAr : folder.nameFr) : ''}
+                folderName={folder ? getLocalizedFolderName(folder, lang) : ''}
                 lang={lang}
                 onOpen={() => onOpenDocument(doc)}
                 onDelete={() => void onDeleteDocument(doc.id)}
@@ -944,7 +967,7 @@ export const MediaVaultWindow: React.FC<MediaVaultWindowProps> = ({
                 key={doc.id}
                 doc={doc}
                 kind="photos"
-                folderName={folder ? (lang === 'ar' ? folder.nameAr : folder.nameFr) : ''}
+                folderName={folder ? getLocalizedFolderName(folder, lang) : ''}
                 lang={lang}
                 onOpen={() => onOpenDocument(doc)}
                 onDelete={() => void onDeleteDocument(doc.id)}

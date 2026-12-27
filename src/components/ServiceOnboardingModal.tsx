@@ -12,12 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import { CatalogProvider, PROVIDER_CATALOG } from '../data/providerCatalog';
-import { AppLink, VaultFolder } from '../types/vault';
+import { AppLink, VaultFolder, VaultLanguage } from '../types/vault';
+import { pickLang } from '../lib/i18n';
 import { FolderIconBadge } from './FolderIconBadge';
 
 interface ProviderSetupProps {
   folders: VaultFolder[];
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   isFirstRun?: boolean;
   onApplySelection: (updates: Array<{ folderId: string; links: AppLink[] }>) => Promise<void>;
   onCancelOrSkip?: () => void;
@@ -26,10 +27,41 @@ interface ProviderSetupProps {
 interface ServiceOnboardingModalProps {
   isOpen: boolean;
   folders: VaultFolder[];
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onClose: () => void;
   onApplySelection: (updates: Array<{ folderId: string; links: AppLink[] }>) => Promise<void>;
 }
+
+const CATALOG_EN_TEXT: Record<
+  string,
+  { titleEn: string; subtitleEn: string; placeholderEn: string }
+> = {
+  'folder-bank': {
+    titleEn: 'Your bank',
+    subtitleEn: 'Type your bank name or select below (you can add multiple banks)',
+    placeholderEn: 'Search or type your bank (e.g., BNP, Revolut, Wise...)',
+  },
+  'folder-mutuelle': {
+    titleEn: 'Health Insurance & Mutuelle (Personal & Family)',
+    subtitleEn: 'E.g.: AÉSIO for you and CSS for your spouse with owner tags',
+    placeholderEn: 'Search or type insurer (e.g., AÉSIO, CSS, Alan, Harmonie...)',
+  },
+  'folder-electricity': {
+    titleEn: 'Electricity & Gas Provider',
+    subtitleEn: 'Select or enter your home energy supplier',
+    placeholderEn: 'Search or type energy provider (EDF, Engie, TotalEnergies...)',
+  },
+  'folder-internet': {
+    titleEn: 'Internet & Mobile Operator',
+    subtitleEn: 'Choose fiber internet or mobile plan for you and your family',
+    placeholderEn: 'Search or type telecom operator (Free, Orange, SFR, Bouygues...)',
+  },
+  'folder-car': {
+    titleEn: 'Car Insurance (Optional)',
+    subtitleEn: 'Add your car insurer alongside vehicle registration documents',
+    placeholderEn: 'Search or type car insurer (AXA, MAIF, MACIF, GMF, MAAF...)',
+  },
+};
 
 const PROTECTED_PUBLIC_IDS = new Set(['link-ants-car', 'link-ants-permis']);
 
@@ -70,23 +102,23 @@ type OwnerTagKey = 'none' | 'me' | 'spouse' | 'family';
 
 function stripOwnerSuffix(label: string): string {
   return label
-    .replace(/\s*—\s*(شخصي|الزوجة|الزوج|العائلة|Moi|Conjoint\(e\)|Famille)$/u, '')
+    .replace(/\s*—\s*(شخصي|الزوجة|الزوج|العائلة|Moi|Conjoint\(e\)|Famille|Personal|Spouse|Family)$/u, '')
     .trim();
 }
 
 function detectOwnerTag(label: string): OwnerTagKey {
-  if (/—\s*(الزوجة|الزوج|Conjoint\(e\))$/u.test(label)) return 'spouse';
-  if (/—\s*(شخصي|Moi)$/u.test(label)) return 'me';
-  if (/—\s*(العائلة|Famille)$/u.test(label)) return 'family';
+  if (/—\s*(الزوجة|الزوج|Conjoint\(e\)|Spouse)$/u.test(label)) return 'spouse';
+  if (/—\s*(شخصي|Moi|Personal)$/u.test(label)) return 'me';
+  if (/—\s*(العائلة|Famille|Family)$/u.test(label)) return 'family';
   return 'none';
 }
 
-function applyOwnerTag(label: string, tag: OwnerTagKey, lang: 'ar' | 'fr'): string {
+function applyOwnerTag(label: string, tag: OwnerTagKey, lang: VaultLanguage): string {
   const base = stripOwnerSuffix(label);
   if (tag === 'none') return base;
-  if (tag === 'me') return `${base} — ${lang === 'ar' ? 'شخصي' : 'Moi'}`;
-  if (tag === 'spouse') return `${base} — ${lang === 'ar' ? 'الزوجة' : 'Conjoint(e)'}`;
-  return `${base} — ${lang === 'ar' ? 'العائلة' : 'Famille'}`;
+  if (tag === 'me') return `${base} — ${pickLang(lang, 'شخصي', 'Moi', 'Personal')}`;
+  if (tag === 'spouse') return `${base} — ${pickLang(lang, 'الزوجة', 'Conjoint(e)', 'Spouse')}`;
+  return `${base} — ${pickLang(lang, 'العائلة', 'Famille', 'Family')}`;
 }
 
 export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
@@ -245,6 +277,7 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
               ? cat.providers
               : cat.providers.filter((p) => cat.popularIds.includes(p.id));
 
+          const enText = CATALOG_EN_TEXT[cat.folderId];
           return (
             <section
               key={cat.folderId}
@@ -256,15 +289,15 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                   <FolderIconBadge icon={folder.icon} color={folder.color} size="md" />
                   <div>
                     <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      {lang === 'ar' ? cat.titleAr : cat.titleFr}
+                      {pickLang(lang, cat.titleAr, cat.titleFr, enText?.titleEn ?? cat.titleFr)}
                     </h3>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {lang === 'ar' ? cat.subtitleAr : cat.subtitleFr}
+                      {pickLang(lang, cat.subtitleAr, cat.subtitleFr, enText?.subtitleEn ?? cat.subtitleFr)}
                     </p>
                   </div>
                 </div>
                 <span className="font-mono-nums shrink-0 text-xs font-semibold text-teal-700 dark:text-teal-400">
-                  {chosenList.length} {lang === 'ar' ? 'مضاف' : 'ajouté(s)'}
+                  {chosenList.length} {pickLang(lang, 'مضاف', 'ajouté(s)', 'added')}
                 </span>
               </div>
 
@@ -289,9 +322,12 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                             <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
                               {item.url
                                 ? item.url.replace(/^https?:\/\//, '')
-                                : lang === 'ar'
-                                  ? 'مضاف للتنظيم وحفظ الوثائق'
-                                  : 'Enregistré pour vos documents'}
+                                : pickLang(
+                                    lang,
+                                    'مضاف للتنظيم وحفظ الوثائق',
+                                    'Enregistré pour vos documents',
+                                    'Saved for organizing documents'
+                                  )}
                             </p>
                           </div>
                         </div>
@@ -302,9 +338,9 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                           </span>
                           {(
                             [
-                              { key: 'me', ar: 'شخصي', fr: 'Moi' },
-                              { key: 'spouse', ar: 'الزوجة/الزوج', fr: 'Conjoint' },
-                              { key: 'family', ar: 'العائلة', fr: 'Famille' },
+                              { key: 'me', ar: 'شخصي', fr: 'Moi', en: 'Me' },
+                              { key: 'spouse', ar: 'الزوجة/الزوج', fr: 'Conjoint', en: 'Spouse' },
+                              { key: 'family', ar: 'العائلة', fr: 'Famille', en: 'Family' },
                             ] as const
                           ).map((tagOpt) => (
                             <button
@@ -317,14 +353,14 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
                               }`}
                             >
-                              {lang === 'ar' ? tagOpt.ar : tagOpt.fr}
+                              {pickLang(lang, tagOpt.ar, tagOpt.fr, tagOpt.en)}
                             </button>
                           ))}
                           <button
                             type="button"
                             onClick={() => removeSelected(cat.folderId, item.id)}
                             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-rose-600 hover:bg-rose-100 dark:text-rose-400 dark:hover:bg-rose-950/60"
-                            aria-label={lang === 'ar' ? 'حذف' : 'Retirer'}
+                            aria-label={pickLang(lang, 'حذف', 'Retirer', 'Remove')}
                           >
                             <X className="h-4 w-4" />
                           </button>
@@ -355,7 +391,12 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                         }
                       }
                     }}
-                    placeholder={lang === 'ar' ? cat.placeholderAr : cat.placeholderFr}
+                    placeholder={pickLang(
+                      lang,
+                      cat.placeholderAr,
+                      cat.placeholderFr,
+                      enText?.placeholderEn ?? cat.placeholderFr
+                    )}
                     className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-slate-50 pr-10 pl-10 text-sm text-slate-900 outline-none focus:border-teal-700 focus:bg-white dark:border-slate-700 dark:bg-slate-800/80 dark:text-white dark:focus:bg-slate-800"
                   />
                   {rawQuery && (
@@ -383,9 +424,12 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                       >
                         <Plus className="h-4 w-4" />
                         <span>
-                          {lang === 'ar'
-                            ? `إضافة "${rawQuery.trim()}" مباشرة`
-                            : `Ajouter "${rawQuery.trim()}"`}
+                          {pickLang(
+                            lang,
+                            `إضافة "${rawQuery.trim()}" مباشرة`,
+                            `Ajouter "${rawQuery.trim()}"`,
+                            `Add "${rawQuery.trim()}"`
+                          )}
                         </span>
                       </button>
 
@@ -400,12 +444,8 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                         className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
                       >
                         {showUrlForFolder[cat.folderId]
-                          ? lang === 'ar'
-                            ? 'إخفاء خانة الرابط'
-                            : 'Masquer le lien'
-                          : lang === 'ar'
-                            ? '+ إضافة رابط موقع (اختياري)'
-                            : '+ Ajouter un lien web (optionnel)'}
+                          ? pickLang(lang, 'إخفاء خانة الرابط', 'Masquer le lien', 'Hide URL')
+                          : pickLang(lang, '+ إضافة رابط موقع (اختياري)', '+ Ajouter un lien web (optionnel)', '+ Add website URL (optional)')}
                       </button>
                     </div>
 
@@ -433,12 +473,13 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                     <div className="mb-2 flex items-center justify-between">
                       <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
                         {normQuery
-                          ? lang === 'ar'
-                            ? 'نتائج مطابقة (اضغط للإضافة)'
-                            : 'Suggestions (appuyez pour ajouter)'
-                          : lang === 'ar'
-                            ? 'الأكثر استخداماً (اضغط للإضافة)'
-                            : 'Choix fréquents'}
+                          ? pickLang(
+                              lang,
+                              'نتائج مطابقة (اضغط للإضافة)',
+                              'Suggestions (appuyez pour ajouter)',
+                              'Matching results (tap to add)'
+                            )
+                          : pickLang(lang, 'الأكثر استخداماً (اضغط للإضافة)', 'Choix fréquents', 'Popular choices')}
                       </span>
                       {!normQuery && cat.providers.length > cat.popularIds.length && (
                         <button
@@ -453,12 +494,13 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                         >
                           <span>
                             {isExpanded
-                              ? lang === 'ar'
-                                ? 'اختصار القائمة'
-                                : 'Réduire'
-                              : lang === 'ar'
-                                ? `عرض الكل (${cat.providers.length})`
-                                : `Voir tout (${cat.providers.length})`}
+                              ? pickLang(lang, 'اختصار القائمة', 'Réduire', 'Show less')
+                              : pickLang(
+                                  lang,
+                                  `عرض الكل (${cat.providers.length})`,
+                                  `Voir tout (${cat.providers.length})`,
+                                  `View all (${cat.providers.length})`
+                                )}
                           </span>
                           {isExpanded ? (
                             <ChevronUp className="h-3.5 w-3.5" />
@@ -481,7 +523,7 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                             key={provider.id}
                             type="button"
                             onClick={() => addCatalogProvider(cat.folderId, provider)}
-                            className="flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/50 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-teal-500"
+                            className="flex min-h-[46px] items-center justify-between gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-start transition-colors hover:border-teal-600 hover:bg-teal-50/50 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:border-teal-500"
                           >
                             <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
@@ -494,7 +536,7 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                                     <span aria-hidden="true">·</span>
                                     <span className="inline-flex shrink-0 items-center gap-0.5 text-teal-700 dark:text-teal-400">
                                       <Smartphone className="h-3 w-3" />
-                                      {lang === 'ar' ? 'تطبيق' : 'App'}
+                                      {pickLang(lang, 'تطبيق', 'App', 'App')}
                                     </span>
                                   </>
                                 )}
@@ -504,12 +546,8 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
                             <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-700 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-400">
                               <Plus className="h-3 w-3" />
                               {alreadyAddedCount > 0
-                                ? lang === 'ar'
-                                  ? 'إضافة أخرى'
-                                  : 'Autre'
-                                : lang === 'ar'
-                                  ? 'اختيار'
-                                  : 'Choisir'}
+                                ? pickLang(lang, 'إضافة أخرى', 'Autre', 'Add another')
+                                : pickLang(lang, 'اختيار', 'Choisir', 'Select')}
                             </span>
                           </button>
                         );
@@ -528,9 +566,12 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
         <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
           <ShieldCheck className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
           <span>
-            {lang === 'ar'
-              ? `تم اختيار ${totalSelectedCount} مؤسسة · تحفظ لمرة واحدة ويمكن تغييرها لاحقاً`
-              : `${totalSelectedCount} organisme(s) · Modifiable à tout moment`}
+            {pickLang(
+              lang,
+              `تم اختيار ${totalSelectedCount} مؤسسة · تحفظ لمرة واحدة ويمكن تغييرها لاحقاً`,
+              `${totalSelectedCount} organisme(s) · Modifiable à tout moment`,
+              `${totalSelectedCount} provider(s) selected · Editable anytime`
+            )}
           </span>
         </div>
 
@@ -542,12 +583,8 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
               className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:flex-initial dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               {isFirstRun
-                ? lang === 'ar'
-                  ? 'تخطي الآن'
-                  : 'Passer'
-                : lang === 'ar'
-                  ? 'إلغاء'
-                  : 'Annuler'}
+                ? pickLang(lang, 'تخطي الآن', 'Passer', 'Skip')
+                : pickLang(lang, 'إلغاء', 'Annuler', 'Cancel')}
             </button>
           )}
           <button
@@ -557,16 +594,10 @@ export const ProviderSetupContent: React.FC<ProviderSetupProps> = ({
             className="min-h-[44px] flex-1 rounded-xl bg-teal-700 px-5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 sm:flex-initial"
           >
             {saving
-              ? lang === 'ar'
-                ? 'جاري الحفظ...'
-                : 'Enregistrement...'
+              ? pickLang(lang, 'جاري الحفظ...', 'Enregistrement...', 'Saving...')
               : isFirstRun
-                ? lang === 'ar'
-                  ? 'حفظ اختياراتي وفتح الخزنة'
-                  : 'Enregistrer et ouvrir le coffre'
-                : lang === 'ar'
-                  ? 'حفظ التغييرات'
-                  : 'Enregistrer'}
+                ? pickLang(lang, 'حفظ اختياراتي وفتح الخزنة', 'Enregistrer et ouvrir le coffre', 'Save & open vault')
+                : pickLang(lang, 'حفظ التغييرات', 'Enregistrer', 'Save')}
           </button>
         </div>
       </div>
@@ -598,14 +629,20 @@ export const ServiceOnboardingModal: React.FC<ServiceOnboardingModalProps> = ({
             </div>
             <div>
               <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                {lang === 'ar'
-                  ? 'تغيير أو إضافة البنوك والشركات'
-                  : 'Modifier vos banques et organismes'}
+                {pickLang(
+                  lang,
+                  'تغيير أو إضافة البنوك والشركات',
+                  'Modifier vos banques et organismes',
+                  'Edit banks & providers'
+                )}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {lang === 'ar'
-                  ? 'ابحث أو اكتب اسم أي بنك أو لاميتيل (مثل AÉSIO أو CSS لزوجتك) لإضافتها بسهولة.'
-                  : 'Recherchez ou saisissez vos organismes (ex : AÉSIO, CSS...).'}
+                {pickLang(
+                  lang,
+                  'ابحث أو اكتب اسم أي بنك أو لاميتيل (مثل AÉSIO أو CSS لزوجتك) لإضافتها بسهولة.',
+                  'Recherchez ou saisissez vos organismes (ex : AÉSIO, CSS...).',
+                  'Search or enter your providers (e.g. AÉSIO, CSS, bank...).'
+                )}
               </p>
             </div>
           </div>
@@ -613,7 +650,7 @@ export const ServiceOnboardingModal: React.FC<ServiceOnboardingModalProps> = ({
             type="button"
             onClick={onClose}
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-            aria-label={lang === 'ar' ? 'إغلاق' : 'Fermer'}
+            aria-label={pickLang(lang, 'إغلاق', 'Fermer', 'Close')}
           >
             <X className="h-5 w-5" />
           </button>

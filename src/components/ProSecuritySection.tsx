@@ -12,7 +12,8 @@ import {
   Timer,
   Upload,
 } from 'lucide-react';
-import { VaultSettings } from '../types/vault';
+import { VaultLanguage, VaultSettings } from '../types/vault';
+import { pickLang } from '../lib/i18n';
 import {
   decryptEncryptedArchive,
   exportEncryptedArchive,
@@ -26,7 +27,7 @@ import { BarcodePassCard } from './BarcodePassCard';
 
 interface ProSecuritySectionProps {
   settings: VaultSettings;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onUpdateSettings: (next: VaultSettings) => Promise<void>;
   onRestoredData: () => Promise<void>;
   onNotify: (type: 'ok' | 'err', text: string) => void;
@@ -74,19 +75,22 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
     setBusyBiometric(true);
     try {
       const credId = await registerBiometricPasskey(
-        lang === 'ar' ? 'مالك خزنة الوثائق' : 'Propriétaire MyDoc Vault'
+        pickLang(lang, 'مالك خزنة الوثائق', 'Propriétaire MyDoc Vault', 'MyDoc Vault Owner')
       );
       await onUpdateSettings({ ...settings, biometricCredentialId: credId });
       onNotify(
         'ok',
-        lang === 'ar' ? 'تم ربط بصمة الهاتف بالخزنة بنجاح' : 'Biométrie associée avec succès'
+        pickLang(lang, 'تم ربط بصمة الهاتف بالخزنة بنجاح', 'Biométrie associée avec succès', 'Device biometrics linked successfully')
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'تعذر تفعيل البصمة أو تم إلغاء الطلب.'
-          : 'Impossible d’activer la biométrie.'
+        pickLang(
+          lang,
+          'تعذر تفعيل البصمة أو تم إلغاء الطلب.',
+          'Impossible d’activer la biométrie.',
+          'Could not enable biometrics or request was cancelled.'
+        )
       );
     } finally {
       setBusyBiometric(false);
@@ -95,7 +99,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
 
   const handleDisableBiometric = async () => {
     await onUpdateSettings({ ...settings, biometricCredentialId: null });
-    onNotify('ok', lang === 'ar' ? 'تم إلغاء ربط البصمة' : 'Biométrie désactivée');
+    onNotify('ok', pickLang(lang, 'تم إلغاء ربط البصمة', 'Biométrie désactivée', 'Biometrics unlinked'));
   };
 
   const handleSaveTrustedLocation = async () => {
@@ -114,16 +118,22 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
       });
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم تثبيت الموقع الموثوق بنطاق ${radiusKm} كم`
-          : `Zone de confiance enregistrée (${radiusKm} km)`
+        pickLang(
+          lang,
+          `تم تثبيت الموقع الموثوق بنطاق ${radiusKm} كم`,
+          `Zone de confiance enregistrée (${radiusKm} km)`,
+          `Trusted zone saved (${radiusKm} km)`
+        )
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'يرجى السماح بالوصول للموقع (GPS) لتثبيت النطاق الآمن.'
-          : 'Autorisez le GPS pour définir la zone de confiance.'
+        pickLang(
+          lang,
+          'يرجى السماح بالوصول للموقع (GPS) لتثبيت النطاق الآمن.',
+          'Autorisez le GPS pour définir la zone de confiance.',
+          'Allow GPS access to set the trusted zone.'
+        )
       );
     } finally {
       setBusyLocation(false);
@@ -142,9 +152,12 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
     if (cloudPassphrase.length < 6) {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'أدخل كلمة سر قوية من 6 أحرف على الأقل للتشفير السحابي.'
-          : 'Saisissez un mot de passe d’au moins 6 caractères.'
+        pickLang(
+          lang,
+          'أدخل كلمة سر قوية من 6 أحرف على الأقل للتشفير السحابي.',
+          'Saisissez un mot de passe d’au moins 6 caractères.',
+          'Enter a strong password of at least 6 characters.'
+        )
       );
       return;
     }
@@ -168,12 +181,15 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
       setCloudPassphrase('');
       onNotify(
         'ok',
-        lang === 'ar'
-          ? 'تم إنشاء النسخة السحابية المشفرة (.mydocenc) بتشفير AES-256-GCM.'
-          : 'Archive chiffrée AES-256-GCM téléchargée.'
+        pickLang(
+          lang,
+          'تم إنشاء النسخة السحابية المشفرة (.mydocenc) بتشفير AES-256-GCM.',
+          'Archive chiffrée AES-256-GCM téléchargée.',
+          'AES-256-GCM encrypted archive (.mydocenc) downloaded.'
+        )
       );
     } catch {
-      onNotify('err', lang === 'ar' ? 'فشل تشفير النسخة' : 'Échec du chiffrement');
+      onNotify('err', pickLang(lang, 'فشل تشفير النسخة', 'Échec du chiffrement', 'Encryption failed'));
     } finally {
       setBusyCrypto(false);
     }
@@ -194,16 +210,22 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
       setRestorePassphrase('');
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم فك التشفير واستعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة`
-          : `${res.foldersCount} dossiers et ${res.documentsCount} documents déchiffrés`
+        pickLang(
+          lang,
+          `تم فك التشفير واستعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة`,
+          `${res.foldersCount} dossiers et ${res.documentsCount} documents déchiffrés`,
+          `Decrypted and restored ${res.foldersCount} folders and ${res.documentsCount} documents`
+        )
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'كلمة سر فك التشفير غير صحيحة أو الملف تالف.'
-          : 'Mot de passe incorrect ou archive corrompue.'
+        pickLang(
+          lang,
+          'كلمة سر فك التشفير غير صحيحة أو الملف تالف.',
+          'Mot de passe incorrect ou archive corrompue.',
+          'Wrong password or corrupted archive.'
+        )
       );
     } finally {
       setBusyCrypto(false);
@@ -216,24 +238,28 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
       active: Boolean(settings.pinHash),
       labelAr: 'رمز PIN السري',
       labelFr: 'Code PIN',
+      labelEn: 'Secret PIN Code',
     },
     {
       key: 'barcode',
       active: Boolean(settings.requireBarcodeToUnlock && settings.barcodePassHash),
       labelAr: 'كود بار المستخدم (QR)',
       labelFr: 'Code-barres QR',
+      labelEn: 'Personal QR Pass',
     },
     {
       key: 'bio',
       active: Boolean(settings.biometricCredentialId),
       labelAr: 'البصمة / Face ID',
       labelFr: 'Biométrie WebAuthn',
+      labelEn: 'Biometrics / WebAuthn',
     },
     {
       key: 'gps',
       active: Boolean(settings.requireLocationToUnlock && settings.trustedLocation),
       labelAr: 'قفل الموقع (GPS)',
       labelFr: 'Périmètre GPS',
+      labelEn: 'GPS Location Fence',
     },
   ];
   const activeDefensesCount = defenseLayers.filter((d) => d.active).length;
@@ -244,20 +270,29 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
       <div className="pt-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-            {lang === 'ar'
-              ? 'نظام الحماية والتخزين السحابي المشفّر'
-              : 'Système de protection & Archive chiffrée'}
+            {pickLang(
+              lang,
+              'نظام الحماية والتخزين السحابي المشفّر',
+              'Système de protection & Archive chiffrée',
+              'Security & Encrypted Cloud Backup'
+            )}
           </h2>
           <span className="font-mono-nums text-xs font-semibold text-teal-700 dark:text-teal-400">
-            {lang === 'ar'
-              ? `${activeDefensesCount} من 5 طبقات حماية مفعّلة`
-              : `${activeDefensesCount} / 5 protections actives`}
+            {pickLang(
+              lang,
+              `${activeDefensesCount} من 4 طبقات حماية مفعّلة`,
+              `${activeDefensesCount} / 4 protections actives`,
+              `${activeDefensesCount} / 4 active layers`
+            )}
           </span>
         </div>
         <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-          {lang === 'ar'
-            ? 'حماية ضد السرقة والقرصنة: كود بار شخصي، بصمة الجهاز، مفتاح عتادي، قفل تلقائي، وتشفير AES-256-GCM قبل الرفع للسحابة.'
-            : 'Protection anti-vol et anti-piratage : code-barres personnel, biométrie, clé matérielle, verrouillage auto et chiffrement AES-256-GCM.'}
+          {pickLang(
+            lang,
+            'حماية ضد السرقة والقرصنة: كود بار شخصي، بصمة الجهاز، مفتاح عتادي، قفل تلقائي، وتشفير AES-256-GCM قبل الرفع للسحابة.',
+            'Protection anti-vol et anti-piratage : code-barres personnel, biométrie, clé matérielle, verrouillage auto et chiffrement AES-256-GCM.',
+            'Anti-theft protection: personal barcode, biometrics, hardware key, auto-lock, and AES-256-GCM cloud encryption.'
+          )}
         </p>
 
         <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -267,7 +302,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
               className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
             >
               <span className="font-semibold text-slate-800 dark:text-slate-200">
-                {lang === 'ar' ? layer.labelAr : layer.labelFr}
+                {pickLang(lang, layer.labelAr, layer.labelFr, layer.labelEn)}
               </span>
               <span
                 className={`font-semibold ${
@@ -277,12 +312,8 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 }`}
               >
                 {layer.active
-                  ? lang === 'ar'
-                    ? 'مفعّل'
-                    : 'Actif'
-                  : lang === 'ar'
-                    ? 'غير مفعّل'
-                    : 'Inactif'}
+                  ? pickLang(lang, 'مفعّل', 'Actif', 'Active')
+                  : pickLang(lang, 'غير مفعّل', 'Inactif', 'Inactive')}
               </span>
             </div>
           ))}
@@ -306,24 +337,30 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                {lang === 'ar'
-                  ? 'القفل التلقائي عند ترك الهاتف (ضد السرقة)'
-                  : 'Verrouillage automatique anti-vol'}
+                {pickLang(
+                  lang,
+                  'القفل التلقائي عند ترك الهاتف (ضد السرقة)',
+                  'Verrouillage automatique anti-vol',
+                  'Auto-lock on inactivity'
+                )}
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                {lang === 'ar'
-                  ? 'يقفل الخزنة تلقائياً بعد فترة عدم نشاط لحماية وثائق المخبزة والعمل.'
-                  : 'Verrouille automatiquement le coffre après une période d’inactivité.'}
+                {pickLang(
+                  lang,
+                  'يقفل الخزنة تلقائياً بعد فترة عدم نشاط لحماية وثائق المخبزة والعمل.',
+                  'Verrouille automatiquement le coffre après une période d’inactivité.',
+                  'Automatically locks the vault after inactivity.'
+                )}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap gap-1.5">
             {[
-              { mins: 0, ar: 'إيقاف', fr: 'Désactivé' },
-              { mins: 1, ar: '1 دقيقة', fr: '1 min' },
-              { mins: 3, ar: '3 دقائق', fr: '3 min' },
-              { mins: 5, ar: '5 دقائق', fr: '5 min' },
+              { mins: 0, ar: 'إيقاف', fr: 'Désactivé', en: 'Off' },
+              { mins: 1, ar: '1 دقيقة', fr: '1 min', en: '1 min' },
+              { mins: 3, ar: '3 دقائق', fr: '3 min', en: '3 min' },
+              { mins: 5, ar: '5 دقائق', fr: '5 min', en: '5 min' },
             ].map((opt) => {
               const selected = (settings.autoLockMinutes ?? 3) === opt.mins;
               return (
@@ -339,7 +376,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {lang === 'ar' ? opt.ar : opt.fr}
+                  {pickLang(lang, opt.ar, opt.fr, opt.en)}
                 </button>
               );
             })}
@@ -355,12 +392,20 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
           </div>
           <div className="min-w-0 flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {lang === 'ar' ? 'بصمة معرّف الجهاز المشفّر' : 'Identifiant cryptographique de l’appareil'}
+              {pickLang(
+                lang,
+                'بصمة معرّف الجهاز المشفّر',
+                'Identifiant cryptographique de l’appareil',
+                'Cryptographic device ID'
+              )}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {lang === 'ar'
-                ? 'مفتاح ECDSA P-256 مخزّن داخل شريحة المتصفح ولا يمكن نسخه لجهاز آخر.'
-                : 'Clé ECDSA P-256 non exportable liée à cet appareil.'}
+              {pickLang(
+                lang,
+                'مفتاح ECDSA P-256 مخزّن داخل شريحة المتصفح ولا يمكن نسخه لجهاز آخر.',
+                'Clé ECDSA P-256 non exportable liée à cet appareil.',
+                'Non-exportable ECDSA P-256 key bound to this device.'
+              )}
             </p>
             <p
               dir="ltr"
@@ -381,20 +426,24 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'التحقق بالبصمة / Face ID (WebAuthn)' : 'Biométrie matérielle (WebAuthn)'}
+                {pickLang(
+                  lang,
+                  'التحقق بالبصمة / Face ID (WebAuthn)',
+                  'Biométrie matérielle (WebAuthn)',
+                  'Hardware Biometrics (WebAuthn)'
+                )}
               </h3>
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
                 {settings.biometricCredentialId
-                  ? lang === 'ar'
-                    ? 'البصمة مرتبطة وجاهزة لفتح الخزنة.'
-                    : 'Biométrie activée pour le déverrouillage.'
+                  ? pickLang(lang, 'البصمة مرتبطة وجاهزة لفتح الخزنة.', 'Biométrie activée pour le déverrouillage.', 'Biometrics active for unlocking.')
                   : biometricSupported
-                    ? lang === 'ar'
-                      ? 'اربط بصمة إصبعك أو الوجه بحساب الخزنة.'
-                      : 'Associez votre empreinte ou Face ID.'
-                    : lang === 'ar'
-                      ? 'المتصفح الحالي أو نافذة المعاينة لا تدعم WebAuthn المباشر؛ افتحه في متصفح الهاتف.'
-                      : 'Non disponible dans ce contexte intégré.'}
+                    ? pickLang(lang, 'اربط بصمة إصبعك أو الوجه بحساب الخزنة.', 'Associez votre empreinte ou Face ID.', 'Link your fingerprint or Face ID.')
+                    : pickLang(
+                        lang,
+                        'المتصفح الحالي أو نافذة المعاينة لا تدعم WebAuthn المباشر؛ افتحه في متصفح الهاتف.',
+                        'Non disponible dans ce contexte intégré.',
+                        'Not available in this preview frame.'
+                      )}
               </p>
             </div>
           </div>
@@ -405,7 +454,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
               onClick={handleDisableBiometric}
               className="min-h-[42px] shrink-0 rounded-xl border border-rose-200 px-4 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950/40"
             >
-              {lang === 'ar' ? 'إلغاء البصمة' : 'Désactiver'}
+              {pickLang(lang, 'إلغاء البصمة', 'Désactiver', 'Disable')}
             </button>
           ) : (
             <button
@@ -415,12 +464,8 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
               className="min-h-[42px] shrink-0 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
             >
               {busyBiometric
-                ? lang === 'ar'
-                  ? 'جاري الربط...'
-                  : 'Association...'
-                : lang === 'ar'
-                  ? 'ربط البصمة الآن'
-                  : 'Activer la biométrie'}
+                ? pickLang(lang, 'جاري الربط...', 'Association...', 'Linking...')
+                : pickLang(lang, 'ربط البصمة الآن', 'Activer la biométrie', 'Enable biometrics')}
             </button>
           )}
         </div>
@@ -434,12 +479,20 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
           </div>
           <div className="flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {lang === 'ar' ? 'قفل الموقع الجغرافي الموثوق (GPS)' : 'Périmètre géographique de confiance'}
+              {pickLang(
+                lang,
+                'قفل الموقع الجغرافي الموثوق (GPS)',
+                'Périmètre géographique de confiance',
+                'Trusted GPS Location Perimeter'
+              )}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {lang === 'ar'
-                ? 'منع فتح الخزنة عند وجود الجهاز خارج النطاق المحدد (مثلاً مكتب العمل أو المنزل).'
-                : 'Bloque l’accès en dehors de votre zone définie.'}
+              {pickLang(
+                lang,
+                'منع فتح الخزنة عند وجود الجهاز خارج النطاق المحدد (مثلاً مكتب العمل أو المنزل).',
+                'Bloque l’accès en dehors de votre zone définie.',
+                'Block access outside your defined trusted area.'
+              )}
             </p>
 
             {settings.trustedLocation && (
@@ -450,9 +503,12 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {lang === 'ar'
-                    ? `نطاق ${settings.trustedLocation.radiusKm} كم`
-                    : `Rayon ${settings.trustedLocation.radiusKm} km`}
+                  {pickLang(
+                    lang,
+                    `نطاق ${settings.trustedLocation.radiusKm} كم`,
+                    `Rayon ${settings.trustedLocation.radiusKm} km`,
+                    `${settings.trustedLocation.radiusKm} km radius`
+                  )}
                 </span>
               </div>
             )}
@@ -463,9 +519,9 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 onChange={(e) => setRadiusKm(Number(e.target.value))}
                 className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               >
-                <option value={1}>{lang === 'ar' ? 'نطاق 1 كم' : '1 km'}</option>
-                <option value={5}>{lang === 'ar' ? 'نطاق 5 كم' : '5 km'}</option>
-                <option value={20}>{lang === 'ar' ? 'نطاق 20 كم' : '20 km'}</option>
+                <option value={1}>{pickLang(lang, 'نطاق 1 كم', '1 km', '1 km')}</option>
+                <option value={5}>{pickLang(lang, 'نطاق 5 كم', '5 km', '5 km')}</option>
+                <option value={20}>{pickLang(lang, 'نطاق 20 كم', '20 km', '20 km')}</option>
               </select>
 
               <button
@@ -475,12 +531,8 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 className="min-h-[42px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-teal-700 dark:hover:bg-teal-600"
               >
                 {busyLocation
-                  ? lang === 'ar'
-                    ? 'تحديد الموقع...'
-                    : 'Localisation...'
-                  : lang === 'ar'
-                    ? 'تثبيت موقعي الحالي كموقع موثوق'
-                    : 'Définir ma position actuelle'}
+                  ? pickLang(lang, 'تحديد الموقع...', 'Localisation...', 'Locating...')
+                  : pickLang(lang, 'تثبيت موقعي الحالي كموقع موثوق', 'Définir ma position actuelle', 'Set current location')}
               </button>
 
               {settings.trustedLocation && (
@@ -494,12 +546,8 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                   }`}
                 >
                   {settings.requireLocationToUnlock
-                    ? lang === 'ar'
-                      ? 'إلزام الموقع: مفعّل'
-                      : 'GPS obligatoire : Actif'
-                    : lang === 'ar'
-                      ? 'إلزام الموقع: متوقف'
-                      : 'GPS obligatoire : Inactif'}
+                    ? pickLang(lang, 'إلزام الموقع: مفعّل', 'GPS obligatoire : Actif', 'Require GPS: Active')
+                    : pickLang(lang, 'إلزام الموقع: متوقف', 'GPS obligatoire : Inactif', 'Require GPS: Off')}
                 </button>
               )}
             </div>
@@ -515,22 +563,28 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
           </div>
           <div className="flex-1">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {lang === 'ar'
-                ? 'تصدير سحابي مشفّر (AES-256-GCM Zero-Knowledge)'
-                : 'Archive Cloud Chiffrée (AES-256-GCM)'}
+              {pickLang(
+                lang,
+                'تصدير سحابي مشفّر (AES-256-GCM Zero-Knowledge)',
+                'Archive Cloud Chiffrée (AES-256-GCM)',
+                'Encrypted Cloud Export (AES-256-GCM)'
+              )}
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              {lang === 'ar'
-                ? 'لتخزين عشرات الجيجابايت بأمان في أي سحابة (Google Drive / OneDrive / S3)، يتم تشفير جميع وثائقك محلياً قبل الرفع بحيث لا يستطيع أحد فكها بدون كلمة السر.'
-                : 'Chiffrez toute votre base avant de la téléverser sur votre cloud (Google Drive, S3...).'}
+              {pickLang(
+                lang,
+                'لتخزين عشرات الجيجابايت بأمان في أي سحابة (Google Drive / OneDrive / S3)، يتم تشفير جميع وثائقك محلياً قبل الرفع بحيث لا يستطيع أحد فكها بدون كلمة السر.',
+                'Chiffrez toute votre base avant de la téléverser sur votre cloud (Google Drive, S3...).',
+                'Encrypt your entire vault locally before uploading to Google Drive, OneDrive, or S3.'
+              )}
             </p>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
               {(
                 [
-                  { key: 'all', ar: 'الخزنة كاملة', fr: 'Tout le coffre' },
-                  { key: 'pro', ar: 'البروفيسيونال فقط', fr: 'Professionnel uniquement' },
-                  { key: 'personal', ar: 'البارتيكلي فقط', fr: 'Particulier uniquement' },
+                  { key: 'all', ar: 'الخزنة كاملة', fr: 'Tout le coffre', en: 'Full vault' },
+                  { key: 'pro', ar: 'البروفيسيونال فقط', fr: 'Professionnel uniquement', en: 'Business only' },
+                  { key: 'personal', ar: 'البارتيكلي فقط', fr: 'Particulier uniquement', en: 'Personal only' },
                 ] as const
               ).map((scope) => (
                 <button
@@ -543,7 +597,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
-                  {lang === 'ar' ? scope.ar : scope.fr}
+                  {pickLang(lang, scope.ar, scope.fr, scope.en)}
                 </button>
               ))}
             </div>
@@ -553,11 +607,12 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 type="password"
                 value={cloudPassphrase}
                 onChange={(e) => setCloudPassphrase(e.target.value)}
-                placeholder={
-                  lang === 'ar'
-                    ? 'كلمة سر التشفير السحابي (6+ أحرف)'
-                    : 'Mot de passe de chiffrement (6+ car.)'
-                }
+                placeholder={pickLang(
+                  lang,
+                  'كلمة سر التشفير السحابي (6+ أحرف)',
+                  'Mot de passe de chiffrement (6+ car.)',
+                  'Encryption password (6+ chars)'
+                )}
                 className="min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-white px-3.5 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
               <button
@@ -567,7 +622,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
               >
                 <Download className="h-4 w-4" />
                 <span>
-                  {lang === 'ar' ? 'تصدير ملف مشفّر (.mydocenc)' : 'Exporter (.mydocenc)'}
+                  {pickLang(lang, 'تصدير ملف مشفّر (.mydocenc)', 'Exporter (.mydocenc)', 'Export (.mydocenc)')}
                 </span>
               </button>
             </form>
@@ -590,9 +645,12 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                 >
                   <Upload className="h-4 w-4" />
                   <span>
-                    {lang === 'ar'
-                      ? 'فك تشفير واستعادة ملف سحابي (.mydocenc)'
-                      : 'Déchiffrer une archive (.mydocenc)'}
+                    {pickLang(
+                      lang,
+                      'فك تشفير واستعادة ملف سحابي (.mydocenc)',
+                      'Déchiffrer une archive (.mydocenc)',
+                      'Decrypt & restore (.mydocenc)'
+                    )}
                   </span>
                 </button>
               ) : (
@@ -605,7 +663,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                     required
                     value={restorePassphrase}
                     onChange={(e) => setRestorePassphrase(e.target.value)}
-                    placeholder={lang === 'ar' ? 'أدخل كلمة سر فك التشفير' : 'Mot de passe'}
+                    placeholder={pickLang(lang, 'أدخل كلمة سر فك التشفير', 'Mot de passe', 'Enter password')}
                     className="min-h-[40px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   />
                   <button
@@ -613,7 +671,7 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
                     disabled={busyCrypto}
                     className="min-h-[40px] rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-teal-700"
                   >
-                    {lang === 'ar' ? 'فك التشفير والاستعادة' : 'Déchiffrer'}
+                    {pickLang(lang, 'فك التشفير والاستعادة', 'Déchiffrer', 'Decrypt & restore')}
                   </button>
                 </form>
               )}
@@ -628,21 +686,30 @@ export const ProSecuritySection: React.FC<ProSecuritySectionProps> = ({
           <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
           <div className="space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
             <p className="font-bold text-slate-900 dark:text-white">
-              {lang === 'ar'
-                ? 'ملاحظة أمنية حول رقم الشريحة (SIM) ومعرّف الهاتف (IMEI):'
-                : 'Note technique sur SIM / IMEI / Hardware ID :'}
+              {pickLang(
+                lang,
+                'ملاحظة أمنية حول رقم الشريحة (SIM) ومعرّف الهاتف (IMEI):',
+                'Note technique sur SIM / IMEI / Hardware ID :',
+                'Technical note on SIM / IMEI / Hardware ID:'
+              )}
             </p>
             <p>
-              {lang === 'ar'
-                ? 'متصفحات الويب وتطبيقات PWA محظورة نظامياً من قراءة رقم شريحة الاتصال (SIM/ICCID) أو معرّف العتاد (IMEI) بواسطة أندرويد وiOS لحماية الخصوصية. للتحقق الصارم بالعتاد الصلب + الشريحة + الشبكة (IP) + السحابة المؤسساتية، يلزم تطبيق هاتف أصلي (Android/iOS Native) مع خادم تحقق (Play Integrity / App Attest).'
-                : 'Les navigateurs Web interdisent l’accès direct au numéro SIM (ICCID) et à l’IMEI. Un contrôle matériel complet SIM/IMEI requiert une application mobile native avec attestation serveur (Play Integrity / App Attest).'}
+              {pickLang(
+                lang,
+                'متصفحات الويب وتطبيقات PWA محظورة نظامياً من قراءة رقم شريحة الاتصال (SIM/ICCID) أو معرّف العتاد (IMEI) بواسطة أندرويد وiOS لحماية الخصوصية. للتحقق الصارم بالعتاد الصلب + الشريحة + الشبكة (IP) + السحابة المؤسساتية، يلزم تطبيق هاتف أصلي (Android/iOS Native) مع خادم تحقق (Play Integrity / App Attest).',
+                'Les navigateurs Web interdisent l’accès direct au numéro SIM (ICCID) et à l’IMEI. Un contrôle matériel complet SIM/IMEI requiert une application mobile native avec attestation serveur (Play Integrity / App Attest).',
+                'Web browsers restrict direct access to SIM ICCID and IMEI numbers for privacy. Full hardware SIM/IMEI verification requires a native mobile app with Play Integrity / App Attest.'
+              )}
             </p>
             <p className="flex items-center gap-1.5 text-teal-800 dark:text-teal-300">
               <Info className="h-3.5 w-3.5 shrink-0" />
               <span>
-                {lang === 'ar'
-                  ? 'هنا في تطبيق الويب تم تفعيل أعلى بديل متاح: البصمة البيومترية WebAuthn، مفتاح الجهاز المشفر، قفل GPS، كود PIN، وتشفير AES-256-GCM.'
-                  : 'Ici, nous activons les protections web les plus strictes : WebAuthn, clé matérielle locale, GPS, PIN et AES-256-GCM.'}
+                {pickLang(
+                  lang,
+                  'هنا في تطبيق الويب تم تفعيل أعلى بديل متاح: البصمة البيومترية WebAuthn، مفتاح الجهاز المشفر، قفل GPS، كود PIN، وتشفير AES-256-GCM.',
+                  'Ici, nous activons les protections web les plus strictes : WebAuthn, clé matérielle locale, GPS, PIN et AES-256-GCM.',
+                  'Here we enforce the highest browser security available: WebAuthn biometrics, device key, GPS fence, PIN, and AES-256-GCM.'
+                )}
               </span>
             </p>
           </div>

@@ -1,21 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera, Check, ImagePlus, Plus, RotateCw, X } from 'lucide-react';
-import { VaultDocument, VaultFolder } from '../types/vault';
+import { VaultDocument, VaultFolder, VaultLanguage } from '../types/vault';
+import { getLocalizedFolderName, pickLang } from '../lib/i18n';
 import { ScanPageSpec, buildMultiPagePdfFromScannedPages } from '../lib/offlinePdfTools';
 
 interface ScannerPdfStudioProps {
   folders: VaultFolder[];
   initialFolderId?: string;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onSaveToVault: (doc: VaultDocument) => Promise<void>;
   onNotify: (type: 'ok' | 'err', text: string) => void;
 }
 
-function defaultScanTitle(lang: 'ar' | 'fr'): string {
+function defaultScanTitle(lang: VaultLanguage): string {
   const now = new Date();
   const dd = String(now.getDate()).padStart(2, '0');
   const mm = String(now.getMonth() + 1).padStart(2, '0');
-  return lang === 'ar' ? `مستند ${dd}-${mm}` : `Scan ${dd}-${mm}`;
+  return pickLang(lang, `مستند ${dd}-${mm}`, `Scan ${dd}-${mm}`, `Scan ${dd}-${mm}`);
 }
 
 export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
@@ -89,9 +90,12 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
       });
     } catch {
       setCameraError(
-        lang === 'ar'
-          ? 'تعذر فتح الكاميرا. اضغط «اختيار صورة».'
-          : 'Caméra indisponible. Touchez « Photo ».'
+        pickLang(
+          lang,
+          'تعذر فتح الكاميرا. اضغط «اختيار صورة».',
+          'Caméra indisponible. Touchez « Photo ».',
+          'Camera unavailable. Tap "Choose photo".'
+        )
       );
     }
   };
@@ -197,7 +201,7 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
       setPages([]);
       setSelectedIndex(0);
     } catch {
-      onNotify('err', lang === 'ar' ? 'تعذر الحفظ' : 'Erreur');
+      onNotify('err', pickLang(lang, 'تعذر الحفظ', 'Erreur', 'Save failed'));
     } finally {
       setBusyPdf(false);
     }
@@ -231,12 +235,12 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
               className="inline-flex min-h-[54px] items-center gap-2 rounded-2xl bg-teal-600 px-10 text-base font-bold text-white hover:bg-teal-500"
             >
               <Camera className="h-6 w-6" />
-              <span>{lang === 'ar' ? 'التقاط' : 'Capturer'}</span>
+              <span>{pickLang(lang, 'التقاط', 'Capturer', 'Capture')}</span>
             </button>
             <button
               type="button"
               onClick={stopCamera}
-              aria-label={lang === 'ar' ? 'إلغاء' : 'Annuler'}
+              aria-label={pickLang(lang, 'إلغاء', 'Annuler', 'Cancel')}
               className="flex h-[54px] w-[54px] items-center justify-center rounded-2xl border border-slate-700 text-slate-200 hover:bg-slate-800"
             >
               <X className="h-6 w-6" />
@@ -260,7 +264,7 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
           >
             <Camera className="h-12 w-12" />
             <span className="text-xl font-bold">
-              {lang === 'ar' ? 'تصوير' : 'Scanner'}
+              {pickLang(lang, 'تصوير', 'Scanner', 'Scan')}
             </span>
           </button>
 
@@ -270,7 +274,7 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
             className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-5 text-sm font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
           >
             <ImagePlus className="h-5 w-5 text-teal-700 dark:text-teal-400" />
-            <span>{lang === 'ar' ? 'اختيار صورة' : 'Photo'}</span>
+            <span>{pickLang(lang, 'اختيار صورة', 'Photo', 'Choose photo')}</span>
           </button>
         </section>
       )}
@@ -312,7 +316,7 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
                 <button
                   type="button"
                   onClick={() => removePage(idx)}
-                  aria-label={lang === 'ar' ? 'حذف' : 'Supprimer'}
+                  aria-label={pickLang(lang, 'حذف', 'Supprimer', 'Delete')}
                   className="absolute top-0.5 right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/80 text-white hover:bg-rose-600"
                 >
                   <X className="h-3 w-3" />
@@ -323,17 +327,17 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
             <button
               type="button"
               onClick={startCamera}
-              aria-label={lang === 'ar' ? 'إضافة صفحة' : 'Ajouter'}
+              aria-label={pickLang(lang, 'إضافة صفحة', 'Ajouter', 'Add page')}
               className="flex h-14 shrink-0 items-center gap-1 rounded-xl border border-dashed border-slate-300 px-3 text-xs font-bold text-slate-700 hover:border-teal-600 dark:border-slate-600 dark:text-slate-200"
             >
               <Plus className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'صفحة' : 'Page'}</span>
+              <span>{pickLang(lang, 'صفحة', 'Page', 'Page')}</span>
             </button>
 
             <button
               type="button"
               onClick={rotateActivePage}
-              aria-label={lang === 'ar' ? 'تدوير' : 'Pivoter'}
+              aria-label={pickLang(lang, 'تدوير', 'Pivoter', 'Rotate')}
               className="ms-auto flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <RotateCw className="h-5 w-5" />
@@ -341,14 +345,14 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
           </div>
 
           <select
-            aria-label={lang === 'ar' ? 'المجلد' : 'Dossier'}
+            aria-label={pickLang(lang, 'المجلد', 'Dossier', 'Folder')}
             value={targetFolderId}
             onChange={(e) => setTargetFolderId(e.target.value)}
             className="min-h-[48px] w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 text-sm font-bold text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           >
             {folders.map((f) => (
               <option key={f.id} value={f.id}>
-                {lang === 'ar' ? f.nameAr : f.nameFr}
+                {getLocalizedFolderName(f, lang)}
               </option>
             ))}
           </select>
@@ -362,12 +366,8 @@ export const ScannerPdfStudio: React.FC<ScannerPdfStudioProps> = ({
             <Check className="h-6 w-6" />
             <span>
               {busyPdf
-                ? lang === 'ar'
-                  ? 'جاري الحفظ...'
-                  : 'Enregistrement...'
-                : lang === 'ar'
-                  ? 'حفظ'
-                  : 'Enregistrer'}
+                ? pickLang(lang, 'جاري الحفظ...', 'Enregistrement...', 'Saving...')
+                : pickLang(lang, 'حفظ', 'Enregistrer', 'Save')}
             </span>
           </button>
         </section>

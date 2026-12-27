@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import { AppLink, FolderColorKey, FolderIconKey, VaultFolder, VaultSpace } from '../types/vault';
+import { AppLink, FolderColorKey, FolderIconKey, VaultFolder, VaultLanguage, VaultSpace } from '../types/vault';
+import { FOLDER_ICON_LABELS, getLocalizedLinkLabel, pickLang } from '../lib/i18n';
 import { FolderIconBadge } from './FolderIconBadge';
 
 interface FolderEditorModalProps {
@@ -8,35 +9,35 @@ interface FolderEditorModalProps {
   folder: VaultFolder | null;
   defaultSpace?: VaultSpace;
   nextOrder: number;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onClose: () => void;
   onSave: (folder: VaultFolder) => Promise<void>;
   onDelete?: (folderId: string) => Promise<void>;
 }
 
-const ICON_OPTIONS: { key: FolderIconKey; labelAr: string }[] = [
-  { key: 'folder', labelAr: 'عام' },
-  { key: 'health', labelAr: 'صحة' },
-  { key: 'caf', labelAr: 'عائلة' },
-  { key: 'mutuelle', labelAr: 'تغطية' },
-  { key: 'police', labelAr: 'إقامة' },
-  { key: 'bank', labelAr: 'بنك' },
-  { key: 'car', labelAr: 'سيارة' },
-  { key: 'travel', labelAr: 'سفر' },
-  { key: 'electricity', labelAr: 'كهرباء' },
-  { key: 'internet', labelAr: 'إنترنت' },
-  { key: 'home', labelAr: 'سكن' },
-  { key: 'work', labelAr: 'عمل' },
-  { key: 'store', labelAr: 'محل/متجر' },
-  { key: 'users', labelAr: 'العمال' },
-  { key: 'transport', labelAr: 'نقل' },
-  { key: 'fuel', labelAr: 'وقود' },
-  { key: 'taxes', labelAr: 'ضرائب' },
-  { key: 'city', labelAr: 'البلدية' },
-  { key: 'school', labelAr: 'تعليم' },
-  { key: 'justice', labelAr: 'عدالة' },
-  { key: 'mail', labelAr: 'بريد' },
-  { key: 'retirement', labelAr: 'تقاعد' },
+const ICON_KEYS: FolderIconKey[] = [
+  'folder',
+  'health',
+  'caf',
+  'mutuelle',
+  'police',
+  'bank',
+  'car',
+  'travel',
+  'electricity',
+  'internet',
+  'home',
+  'work',
+  'store',
+  'users',
+  'transport',
+  'fuel',
+  'taxes',
+  'city',
+  'school',
+  'justice',
+  'mail',
+  'retirement',
 ];
 
 const COLOR_OPTIONS: FolderColorKey[] = [
@@ -127,11 +128,12 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nameAr.trim()) return;
+    const fallbackName = nameAr.trim() || nameFr.trim();
+    if (!fallbackName) return;
     const saved: VaultFolder = {
       id: folder?.id ?? `folder-${Date.now()}`,
       space: folder?.space ?? defaultSpace,
-      nameAr: nameAr.trim(),
+      nameAr: nameAr.trim() || nameFr.trim(),
       nameFr: nameFr.trim() || nameAr.trim(),
       description: description.trim(),
       icon,
@@ -152,12 +154,8 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
             <FolderIconBadge icon={icon} color={color} size="sm" />
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
               {folder
-                ? lang === 'ar'
-                  ? 'تعديل الملف والروابط'
-                  : 'Modifier le dossier'
-                : lang === 'ar'
-                  ? 'إضافة ملف جديد للخزنة'
-                  : 'Nouveau dossier'}
+                ? pickLang(lang, 'تعديل الملف والروابط', 'Modifier le dossier', 'Edit folder')
+                : pickLang(lang, 'إضافة ملف جديد للخزنة', 'Nouveau dossier', 'New folder')}
             </h2>
           </div>
           <button
@@ -173,27 +171,51 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {lang === 'ar' ? 'اسم الملف (بالعربية)' : 'Nom (Arabe)'}
+                {pickLang(
+                  lang,
+                  'اسم الملف (بالعربية)',
+                  'Nom du dossier',
+                  'Folder name'
+                )}
               </label>
               <input
                 type="text"
-                required
-                value={nameAr}
-                onChange={(e) => setNameAr(e.target.value)}
-                placeholder={lang === 'ar' ? 'مثال: الضرائب أو السكن' : 'Ex: Impôts'}
+                required={lang === 'ar'}
+                value={lang === 'ar' ? nameAr : nameFr}
+                onChange={(e) =>
+                  lang === 'ar' ? setNameAr(e.target.value) : setNameFr(e.target.value)
+                }
+                placeholder={pickLang(
+                  lang,
+                  'مثال: الضرائب أو السكن',
+                  'Ex: Impôts · Logement',
+                  'e.g. Taxes · Housing'
+                )}
                 className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                {lang === 'ar' ? 'الاسم بالفرنسية (اختياري)' : 'Nom (Français)'}
+                {pickLang(
+                  lang,
+                  'الاسم بالفرنسية (اختياري)',
+                  'Nom secondaire (optionnel)',
+                  'Secondary name (optional)'
+                )}
               </label>
               <input
                 type="text"
-                value={nameFr}
-                onChange={(e) => setNameFr(e.target.value)}
-                placeholder="Ex: Impôts · Logement"
+                value={lang === 'ar' ? nameFr : nameAr}
+                onChange={(e) =>
+                  lang === 'ar' ? setNameFr(e.target.value) : setNameAr(e.target.value)
+                }
+                placeholder={pickLang(
+                  lang,
+                  'Ex: Impôts · Logement',
+                  'Ex: الضرائب / Archive',
+                  'e.g. Archive / Backup'
+                )}
                 className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
@@ -201,15 +223,18 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {lang === 'ar' ? 'وصف مختصر' : 'Description'}
+              {pickLang(lang, 'وصف مختصر', 'Description', 'Description')}
             </label>
             <input
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={
-                lang === 'ar' ? 'نوع الوثائق المحفوظة هنا...' : 'Types de documents...'
-              }
+              placeholder={pickLang(
+                lang,
+                'نوع الوثائق المحفوظة هنا...',
+                'Types de documents...',
+                'Types of documents stored here...'
+              )}
               className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
           </div>
@@ -217,21 +242,26 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
           {/* Icon & Color */}
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {lang === 'ar' ? 'الأيقونة واللون' : 'Icône et couleur'}
+              {pickLang(lang, 'الأيقونة واللون', 'Icône et couleur', 'Icon & color')}
             </label>
             <div className="flex flex-wrap gap-2">
-              {ICON_OPTIONS.map((opt) => (
+              {ICON_KEYS.map((key) => (
                 <button
-                  key={opt.key}
+                  key={key}
                   type="button"
-                  onClick={() => setIcon(opt.key)}
+                  onClick={() => setIcon(key)}
                   className={`min-h-[36px] rounded-xl border px-2.5 text-xs font-medium transition-colors ${
-                    icon === opt.key
+                    icon === key
                       ? 'border-teal-700 bg-teal-50 text-teal-800 dark:border-teal-500 dark:bg-teal-950 dark:text-teal-200'
                       : 'border-slate-200 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300'
                   }`}
                 >
-                  {opt.labelAr}
+                  {pickLang(
+                    lang,
+                    FOLDER_ICON_LABELS[key].ar,
+                    FOLDER_ICON_LABELS[key].fr,
+                    FOLDER_ICON_LABELS[key].en
+                  )}
                 </button>
               ))}
             </div>
@@ -276,9 +306,12 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
           {/* App Links Manager */}
           <div className="border-t border-slate-100 pt-4 dark:border-slate-800">
             <label className="mb-2 block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              {lang === 'ar'
-                ? 'روابط التطبيقات والمواقع المرتبطة بهذا الملف'
-                : 'Liens d’applications et portails associés'}
+              {pickLang(
+                lang,
+                'روابط التطبيقات والمواقع المرتبطة بهذا الملف',
+                'Liens d’applications et portails associés',
+                'Linked apps and portals'
+              )}
             </label>
 
             {links.length > 0 && (
@@ -290,7 +323,7 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-slate-800 dark:text-slate-200">
-                        {lnk.labelAr}
+                        {getLocalizedLinkLabel(lnk, lang)}
                       </p>
                       <p className="font-mono-nums truncate text-slate-500">
                         {lnk.url}
@@ -315,7 +348,12 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   type="text"
                   value={newLinkLabel}
                   onChange={(e) => setNewLinkLabel(e.target.value)}
-                  placeholder={lang === 'ar' ? 'اسم التطبيق (مثل: بنكي)' : 'Nom (ex: Ma Banque)'}
+                  placeholder={pickLang(
+                    lang,
+                    'اسم التطبيق (مثل: بنكي)',
+                    'Nom (ex: Ma Banque)',
+                    'App name (e.g. My Bank)'
+                  )}
                   className="min-h-[42px] rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <input
@@ -332,11 +370,12 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   type="text"
                   value={newLinkPackage}
                   onChange={(e) => setNewLinkPackage(e.target.value)}
-                  placeholder={
-                    lang === 'ar'
-                      ? 'معرف التطبيق على أندرويد اختياري (مثل: com.revolut.revolut)'
-                      : 'ID app Android optionnel (ex: com.revolut.revolut)'
-                  }
+                  placeholder={pickLang(
+                    lang,
+                    'معرف التطبيق على أندرويد اختياري (مثل: com.revolut.revolut)',
+                    'ID app Android optionnel (ex: com.revolut.revolut)',
+                    'Optional Android package ID (e.g. com.revolut.revolut)'
+                  )}
                   dir="ltr"
                   className="font-mono-nums min-h-[42px] flex-1 rounded-xl border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
@@ -346,7 +385,7 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   className="flex min-h-[42px] shrink-0 items-center justify-center gap-1 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-700 dark:hover:bg-slate-600"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>{lang === 'ar' ? 'إضافة' : 'Ajouter'}</span>
+                  <span>{pickLang(lang, 'إضافة', 'Ajouter', 'Add')}</span>
                 </button>
               </div>
             </div>
@@ -363,7 +402,12 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   }}
                   className="min-h-[44px] rounded-xl bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-700"
                 >
-                  {lang === 'ar' ? 'تأكيد حذف الملف ووثائقه' : 'Confirmer suppression'}
+                  {pickLang(
+                    lang,
+                    'تأكيد حذف الملف ووثائقه',
+                    'Confirmer suppression',
+                    'Confirm delete'
+                  )}
                 </button>
               ) : (
                 <button
@@ -371,7 +415,7 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                   onClick={() => setConfirmDelete(true)}
                   className="min-h-[44px] rounded-xl border border-rose-200 px-3.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950/40"
                 >
-                  {lang === 'ar' ? 'حذف الملف' : 'Supprimer'}
+                  {pickLang(lang, 'حذف الملف', 'Supprimer', 'Delete')}
                 </button>
               )
             ) : (
@@ -384,13 +428,13 @@ export const FolderEditorModal: React.FC<FolderEditorModalProps> = ({
                 onClick={onClose}
                 className="min-h-[44px] rounded-xl border border-slate-200 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
               >
-                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+                {pickLang(lang, 'إلغاء', 'Annuler', 'Cancel')}
               </button>
               <button
                 type="submit"
                 className="min-h-[44px] rounded-xl bg-teal-700 px-5 text-sm font-semibold text-white hover:bg-teal-800"
               >
-                {lang === 'ar' ? 'حفظ' : 'Enregistrer'}
+                {pickLang(lang, 'حفظ', 'Enregistrer', 'Save')}
               </button>
             </div>
           </div>

@@ -114,10 +114,12 @@ export interface AccountProfile {
   updatedAt?: number;
 }
 
+export type VaultLanguage = 'ar' | 'fr' | 'en' | 'es' | 'de' | 'it' | 'pt' | 'nl' | 'tr';
+
 export interface VaultSettings {
   pinHash: string | null;
   darkMode: boolean;
-  language: 'ar' | 'fr';
+  language: VaultLanguage;
   launchPreference?: LaunchPreference;
   biometricCredentialId?: string | null;
   trustedLocation?: TrustedLocation | null;

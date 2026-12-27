@@ -1,4 +1,4 @@
-import { FolderColorKey } from '../types/vault';
+import { FolderColorKey, VaultLanguage } from '../types/vault';
 
 export function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 KB';
@@ -8,10 +8,11 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function formatDateShort(tsOrIso: number | string, lang: 'ar' | 'fr' = 'ar'): string {
+export function formatDateShort(tsOrIso: number | string, lang: VaultLanguage = 'ar'): string {
   const date = typeof tsOrIso === 'number' ? new Date(tsOrIso) : new Date(tsOrIso);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-MA' : 'fr-FR', {
+  const locale = lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR';
+  return new Intl.DateTimeFormat(locale, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

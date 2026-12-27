@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Share2,
 } from 'lucide-react';
-import { VaultDocument, VaultFolder, VaultSettings } from '../types/vault';
+import { VaultDocument, VaultFolder, VaultLanguage, VaultSettings } from '../types/vault';
 import {
   getCompanionHandleStatus,
   isDirectoryPickerSupported,
@@ -21,12 +21,13 @@ import {
   unlinkCompanionDirectory,
 } from '../lib/companionVault';
 import { formatDateShort } from '../lib/formatters';
+import { pickLang } from '../lib/i18n';
 
 interface CompanionVaultCardProps {
   settings: VaultSettings;
   folders: VaultFolder[];
   documents: VaultDocument[];
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   compact?: boolean;
   onUpdateSettings: (next: VaultSettings) => Promise<void>;
   onRestoredData: () => Promise<void>;
@@ -90,9 +91,12 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       await refreshStatus();
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم ربط الخزنة بمجلد "${res.folderName}" ومزامنة ${res.syncedDocs} وثيقة في Mes Documents.`
-          : `Dossier "${res.folderName}" lié et ${res.syncedDocs} documents synchronisés.`
+        pickLang(
+          lang,
+          `تم ربط الخزنة بمجلد "${res.folderName}" ومزامنة ${res.syncedDocs} وثيقة في Mes Documents.`,
+          `Dossier "${res.folderName}" lié et ${res.syncedDocs} documents synchronisés.`,
+          `Folder "${res.folderName}" linked and ${res.syncedDocs} documents synced.`
+        )
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
@@ -101,16 +105,17 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
         setIframeBlockedNote(true);
         onNotify(
           'err',
-          lang === 'ar'
-            ? 'افتح التطبيق خارج إطار المعاينة لربط مجلد Mes Documents مباشرة، أو استخدم زر "حفظ في الملفات" بالأسفل.'
-            : 'Ouvrez l’app hors de l’aperçu pour lier le dossier, ou utilisez Enregistrer dans Fichiers.'
+          pickLang(
+            lang,
+            'افتح التطبيق خارج إطار المعاينة لربط مجلد Mes Documents مباشرة، أو استخدم زر "حفظ في الملفات" بالأسفل.',
+            'Ouvrez l’app hors de l’aperçu pour lier le dossier, ou utilisez Enregistrer dans Fichiers.',
+            'Open the app outside the preview frame to link your folder directly, or use Save to Files below.'
+          )
         );
       } else if (name !== 'AbortError') {
         onNotify(
           'err',
-          lang === 'ar'
-            ? 'تعذر ربط المجلد. تأكد من منح الإذن.'
-            : 'Impossible de lier le dossier.'
+          pickLang(lang, 'تعذر ربط المجلد. تأكد من منح الإذن.', 'Impossible de lier le dossier.', 'Unable to link folder. Please check permissions.')
         );
       }
     } finally {
@@ -130,18 +135,24 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       await refreshStatus();
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تمت مزامنة ${res.syncedDocs} وثيقة داخل مجلد "${res.folderName}".`
-          : `${res.syncedDocs} documents synchronisés dans "${res.folderName}".`
+        pickLang(
+          lang,
+          `تمت مزامنة ${res.syncedDocs} وثيقة داخل مجلد "${res.folderName}".`,
+          `${res.syncedDocs} documents synchronisés dans "${res.folderName}".`,
+          `${res.syncedDocs} documents synced inside "${res.folderName}".`
+        )
       );
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name !== 'AbortError') {
         onNotify(
           'err',
-          lang === 'ar'
-            ? 'يرجى تأكيد إذن الكتابة على مجلد Mes Documents.'
-            : 'Autorisation d’écriture requise pour le dossier.'
+          pickLang(
+            lang,
+            'يرجى تأكيد إذن الكتابة على مجلد Mes Documents.',
+            'Autorisation d’écriture requise pour le dossier.',
+            'Write permission is required for the Documents folder.'
+          )
         );
       }
     } finally {
@@ -162,9 +173,12 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       await refreshStatus();
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة من مجلد "${res.folderName}".`
-          : `${res.foldersCount} dossiers et ${res.documentsCount} documents restaurés depuis "${res.folderName}".`
+        pickLang(
+          lang,
+          `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة من مجلد "${res.folderName}".`,
+          `${res.foldersCount} dossiers et ${res.documentsCount} documents restaurés depuis "${res.folderName}".`,
+          `Restored ${res.foldersCount} folders and ${res.documentsCount} documents from "${res.folderName}".`
+        )
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
@@ -175,9 +189,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       } else if (name !== 'AbortError') {
         onNotify(
           'err',
-          lang === 'ar'
-            ? 'تعذر قراءة المجلد المحدد.'
-            : 'Impossible de lire ce dossier.'
+          pickLang(lang, 'تعذر قراءة المجلد المحدد.', 'Impossible de lire ce dossier.', 'Unable to read the selected folder.')
         );
       }
     } finally {
@@ -194,14 +206,17 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       await onRestoredData();
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة من المجلد المختار.`
-          : `${res.foldersCount} dossiers et ${res.documentsCount} documents importés.`
+        pickLang(
+          lang,
+          `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة من المجلد المختار.`,
+          `${res.foldersCount} dossiers et ${res.documentsCount} documents importés.`,
+          `Imported ${res.foldersCount} folders and ${res.documentsCount} documents.`
+        )
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar' ? 'فشلت استعادة الملفات من المجلد.' : 'Échec de l’import du dossier.'
+        pickLang(lang, 'فشلت استعادة الملفات من المجلد.', 'Échec de l’import du dossier.', 'Folder import failed.')
       );
     } finally {
       setBusy(false);
@@ -219,7 +234,12 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
     await refreshStatus();
     onNotify(
       'ok',
-      lang === 'ar' ? 'تم فك ربط المجلد المرافق (بقيت ملفاتك في Mes Documents محفوظة).' : 'Dossier délié (vos fichiers restent conservés).'
+      pickLang(
+        lang,
+        'تم فك ربط المجلد المرافق (بقيت ملفاتك في Mes Documents محفوظة).',
+        'Dossier délié (vos fichiers restent conservés).',
+        'Folder unlinked (your existing files remain preserved).'
+      )
     );
   };
 
@@ -234,15 +254,21 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
       onNotify(
         'ok',
         mode === 'shared'
-          ? lang === 'ar'
-            ? 'اختر "حفظ في الملفات / Mes Documents" لحفظ نسخة دائمة.'
-            : 'Choisissez « Enregistrer dans Fichiers / Documents ».'
-          : lang === 'ar'
-            ? 'تم تنزيل الحزمة — انقلها إلى مجلد Mes Documents لتبقى دائمة حتى لو حُذف التطبيق.'
-            : 'Archive téléchargée — placez-la dans Mes Documents.'
+          ? pickLang(
+              lang,
+              'اختر "حفظ في الملفات / Mes Documents" لحفظ نسخة دائمة.',
+              'Choisissez « Enregistrer dans Fichiers / Documents ».',
+              'Choose "Save to Files / Documents" to keep a permanent copy.'
+            )
+          : pickLang(
+              lang,
+              'تم تنزيل الحزمة — انقلها إلى مجلد Mes Documents لتبقى دائمة حتى لو حُذف التطبيق.',
+              'Archive téléchargée — placez-la dans Mes Documents.',
+              'Archive downloaded — move it to your Documents folder to keep it permanently.'
+            )
       );
     } catch {
-      onNotify('err', lang === 'ar' ? 'فشل حفظ الحزمة' : 'Échec de sauvegarde');
+      onNotify('err', pickLang(lang, 'فشل حفظ الحزمة', 'Échec de sauvegarde', 'Backup save failed'));
     } finally {
       setBusy(false);
     }
@@ -258,25 +284,40 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
           <div>
             <p className="text-sm font-bold text-slate-900 dark:text-white">
               {linked && folderName
-                ? lang === 'ar'
-                  ? `خزنة مرافقة مثبتة في: ${folderName}`
-                  : `Coffre compagnon lié : ${folderName}`
-                : lang === 'ar'
-                  ? 'خزنة مرافقة دائمة في Mes Documents'
-                  : 'Coffre compagnon permanent (Mes Documents)'}
+                ? pickLang(
+                    lang,
+                    `خزنة مرافقة مثبتة في: ${folderName}`,
+                    `Coffre compagnon lié : ${folderName}`,
+                    `Companion vault linked: ${folderName}`
+                  )
+                : pickLang(
+                    lang,
+                    'خزنة مرافقة دائمة في Mes Documents',
+                    'Coffre compagnon permanent (Mes Documents)',
+                    'Permanent companion vault (Documents)'
+                  )}
             </p>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
               {linked
                 ? permission === 'granted'
-                  ? lang === 'ar'
-                    ? 'كل وثيقة تحفظها تُنسخ تلقائياً داخل جهازك حتى لو حُذف التطبيق.'
-                    : 'Synchronisation automatique active vers votre dossier Mes Documents.'
-                  : lang === 'ar'
-                    ? 'اضغط "تنشيط المزامنة" لإكمال النسخ التلقائي إلى مجلدك.'
-                    : 'Cliquez sur Réactiver pour reprendre la synchronisation.'
-                : lang === 'ar'
-                  ? 'اربط مجلداً في Mes Documents لتبقى وثائقك على الجهاز ولا تضيع أبداً عند حذف التطبيق.'
-                  : 'Liez un dossier Mes Documents pour ne jamais perdre vos fichiers.'}
+                  ? pickLang(
+                      lang,
+                      'كل وثيقة تحفظها تُنسخ تلقائياً داخل جهازك حتى لو حُذف التطبيق.',
+                      'Synchronisation automatique active vers votre dossier Mes Documents.',
+                      'Auto-sync active to your Documents folder on this device.'
+                    )
+                  : pickLang(
+                      lang,
+                      'اضغط "تنشيط المزامنة" لإكمال النسخ التلقائي إلى مجلدك.',
+                      'Cliquez sur Réactiver pour reprendre la synchronisation.',
+                      'Tap Re-activate to resume syncing to your folder.'
+                    )
+                : pickLang(
+                    lang,
+                    'اربط مجلداً في Mes Documents لتبقى وثائقك على الجهاز ولا تضيع أبداً عند حذف التطبيق.',
+                    'Liez un dossier Mes Documents pour ne jamais perdre vos fichiers.',
+                    'Link a Documents folder so your files stay safe on your device even if the app is removed.'
+                  )}
             </p>
           </div>
         </div>
@@ -290,12 +331,8 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
               className="min-h-[40px] whitespace-nowrap rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
             >
               {supported
-                ? lang === 'ar'
-                  ? 'ربط في Mes Documents'
-                  : 'Lier Mes Documents'
-                : lang === 'ar'
-                  ? 'حفظ في الملفات'
-                  : 'Sauver dans Fichiers'}
+                ? pickLang(lang, 'ربط في Mes Documents', 'Lier Mes Documents', 'Link Documents')
+                : pickLang(lang, 'حفظ في الملفات', 'Sauver dans Fichiers', 'Save to Files')}
             </button>
           ) : permission !== 'granted' ? (
             <button
@@ -304,7 +341,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
               onClick={handleSyncNow}
               className="min-h-[40px] whitespace-nowrap rounded-xl bg-teal-700 px-3.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
             >
-              {lang === 'ar' ? 'تنشيط المزامنة الآن' : 'Réactiver la synchro'}
+              {pickLang(lang, 'تنشيط المزامنة الآن', 'Réactiver la synchro', 'Re-activate sync')}
             </button>
           ) : (
             <button
@@ -313,7 +350,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
               onClick={handleSyncNow}
               className="min-h-[40px] whitespace-nowrap rounded-xl border border-teal-300 bg-white px-3.5 text-xs font-semibold text-teal-800 hover:bg-teal-50 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300"
             >
-              {lang === 'ar' ? 'مزامنة الآن' : 'Synchroniser'}
+              {pickLang(lang, 'مزامنة الآن', 'Synchroniser', 'Sync now')}
             </button>
           )}
           {onOpenSettingsTab && (
@@ -322,7 +359,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
               onClick={onOpenSettingsTab}
               className="min-h-[40px] whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              {lang === 'ar' ? 'إدارة' : 'Gérer'}
+              {pickLang(lang, 'إدارة', 'Gérer', 'Manage')}
             </button>
           )}
         </div>
@@ -348,9 +385,12 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              {lang === 'ar'
-                ? 'الخزنة المرافقة في Mes Documents (دائمة حتى لو حُذف التطبيق)'
-                : 'Coffre compagnon dans Mes Documents (Permanent)'}
+              {pickLang(
+                lang,
+                'الخزنة المرافقة في Mes Documents (دائمة حتى لو حُذف التطبيق)',
+                'Coffre compagnon dans Mes Documents (Permanent)',
+                'Companion Vault in Documents (Permanent)'
+              )}
             </h2>
             {linked && folderName && (
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
@@ -361,24 +401,33 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
           </div>
 
           <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            {lang === 'ar'
-              ? 'اربط مجلداً حقيقياً داخل Mes Documents (المستندات) في هاتفك أو حاسوبك. سيتم نسخ كل ملفاتك (البارتيكلي والبروفيسيونال) مرتبة داخله تلقائياً؛ حتى لو حُذف التطبيق بالكامل يمكنك استعادتها بضغطة زر.'
-              : 'Liez un vrai dossier dans Mes Documents. Vos dossiers Particulier et Pro y sont copiés automatiquement et restent intacts même si vous supprimez l’application.'}
+            {pickLang(
+              lang,
+              'اربط مجلداً حقيقياً داخل Mes Documents (المستندات) في هاتفك أو حاسوبك. سيتم نسخ كل ملفاتك (البارتيكلي والبروفيسيونال) مرتبة داخله تلقائياً؛ حتى لو حُذف التطبيق بالكامل يمكنك استعادتها بضغطة زر.',
+              'Liez un vrai dossier dans Mes Documents. Vos dossiers Particulier et Pro y sont copiés automatiquement et restent intacts même si vous supprimez l’application.',
+              'Link a real folder inside Documents on your device. Personal & Business folders sync automatically and remain intact even if the app is deleted.'
+            )}
           </p>
 
           {settings.lastCompanionSyncAt && (
             <p className="font-mono-nums mt-2 text-xs text-slate-500 dark:text-slate-400">
-              {lang === 'ar'
-                ? `آخر مزامنة مع الجهاز: ${formatDateShort(settings.lastCompanionSyncAt, lang)}`
-                : `Dernière synchronisation : ${formatDateShort(settings.lastCompanionSyncAt, lang)}`}
+              {pickLang(
+                lang,
+                `آخر مزامنة مع الجهاز: ${formatDateShort(settings.lastCompanionSyncAt, lang)}`,
+                `Dernière synchronisation : ${formatDateShort(settings.lastCompanionSyncAt, lang)}`,
+                `Last device sync: ${formatDateShort(settings.lastCompanionSyncAt, lang)}`
+              )}
             </p>
           )}
 
           {iframeBlockedNote && (
             <p className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-              {lang === 'ar'
-                ? 'المتصفح داخل إطار المعاينة يقيد الوصول المباشر للمجلد؛ افتح رابط التطبيق في تبويب مستقل لربط Mes Documents مباشرة، أو استخدم "حفظ في الملفات / استيراد مجلد" أدناه.'
-                : 'L’aperçu intégré restreint l’accès direct aux dossiers ; ouvrez l’app dans un onglet dédié ou utilisez les boutons ci-dessous.'}
+              {pickLang(
+                lang,
+                'المتصفح داخل إطار المعاينة يقيد الوصول المباشر للمجلد؛ افتح رابط التطبيق في تبويب مستقل لربط Mes Documents مباشرة، أو استخدم "حفظ في الملفات / استيراد مجلد" أدناه.',
+                'L’aperçu intégré restreint l’accès direct aux dossiers ; ouvrez l’app dans un onglet dédié ou utilisez les boutons ci-dessous.',
+                'Embedded preview restricts direct folder access; open the app in a separate tab or use Save to Files / Import Folder below.'
+              )}
             </p>
           )}
 
@@ -395,12 +444,8 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
                     <FolderSync className="h-4 w-4" />
                     <span>
                       {busy
-                        ? lang === 'ar'
-                          ? 'جاري الربط والمزامنة...'
-                          : 'Liaison...'
-                        : lang === 'ar'
-                          ? 'ربط مجلد في Mes Documents الآن'
-                          : 'Lier un dossier dans Mes Documents'}
+                        ? pickLang(lang, 'جاري الربط والمزامنة...', 'Liaison...', 'Linking...')
+                        : pickLang(lang, 'ربط مجلد في Mes Documents الآن', 'Lier un dossier dans Mes Documents', 'Link a Documents folder now')}
                     </span>
                   </button>
                 ) : (
@@ -414,12 +459,8 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
                       <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
                       <span>
                         {permission === 'granted'
-                          ? lang === 'ar'
-                            ? 'مزامنة الكل مع Mes Documents'
-                            : 'Synchroniser tout maintenant'
-                          : lang === 'ar'
-                            ? 'تنشيط الإذن والمزامنة الآن'
-                            : 'Réautoriser & Synchroniser'}
+                          ? pickLang(lang, 'مزامنة الكل مع Mes Documents', 'Synchroniser tout maintenant', 'Sync all now')
+                          : pickLang(lang, 'تنشيط الإذن والمزامنة الآن', 'Réautoriser & Synchroniser', 'Re-authorize & Sync')}
                       </span>
                     </button>
 
@@ -431,9 +472,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
                     >
                       <FolderInput className="h-4 w-4" />
                       <span>
-                        {lang === 'ar'
-                          ? 'استعادة من المجلد المربوط'
-                          : 'Restaurer depuis le dossier'}
+                        {pickLang(lang, 'استعادة من المجلد المربوط', 'Restaurer depuis le dossier', 'Restore from linked folder')}
                       </span>
                     </button>
 
@@ -444,7 +483,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
                       className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-rose-200 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950/40"
                     >
                       <Link2Off className="h-3.5 w-3.5" />
-                      <span>{lang === 'ar' ? 'فك الربط' : 'Délier'}</span>
+                      <span>{pickLang(lang, 'فك الربط', 'Délier', 'Unlink')}</span>
                     </button>
                   </>
                 )}
@@ -457,9 +496,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
                 >
                   <HardDriveDownload className="h-4 w-4" />
                   <span>
-                    {lang === 'ar'
-                      ? 'فتح واستعادة مجلد من Mes Documents'
-                      : 'Importer un dossier Mes Documents'}
+                    {pickLang(lang, 'فتح واستعادة مجلد من Mes Documents', 'Importer un dossier Mes Documents', 'Import a Documents folder')}
                   </span>
                 </button>
               </>
@@ -474,9 +511,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
             >
               <Share2 className="h-4 w-4 text-teal-700 dark:text-teal-400" />
               <span>
-                {lang === 'ar'
-                  ? 'حفظ نسخة في الملفات (Files / Mes Documents)'
-                  : 'Enregistrer dans Fichiers / Documents'}
+                {pickLang(lang, 'حفظ نسخة في الملفات (Files / Mes Documents)', 'Enregistrer dans Fichiers / Documents', 'Save copy to Files / Documents')}
               </span>
             </button>
 
@@ -489,9 +524,7 @@ export const CompanionVaultCard: React.FC<CompanionVaultCardProps> = ({
               >
                 <FolderInput className="h-4 w-4" />
                 <span>
-                  {lang === 'ar'
-                    ? 'استعادة من مجلد Mes Documents'
-                    : 'Restaurer un dossier'}
+                  {pickLang(lang, 'استعادة من مجلد Mes Documents', 'Restaurer un dossier', 'Restore a folder')}
                 </span>
               </button>
             )}

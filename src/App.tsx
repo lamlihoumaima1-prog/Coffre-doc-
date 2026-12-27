@@ -10,7 +10,6 @@ import {
   Download,
   ExternalLink,
   FilePlus2,
-  FileSpreadsheet,
   FileText,
   FolderOpen,
   FolderPlus,
@@ -18,9 +17,9 @@ import {
   HardDrive,
   Headphones,
   Image as ImageIcon,
-  Languages,
   Layers,
   Lock,
+  Mic,
   Moon,
   Pin,
   Plus,
@@ -58,6 +57,7 @@ import {
   StorageStats,
   VaultDocument,
   VaultFolder,
+  VaultLanguage,
   VaultSettings,
   VaultSpace,
   VaultWindow,
@@ -80,6 +80,12 @@ import {
 } from './lib/vaultDb';
 import { formatBytes, formatDateShort, getExpiryStatus } from './lib/formatters';
 import {
+  getLocalizedFolderDesc,
+  getLocalizedFolderName,
+  getLocalizedLinkLabel,
+  pickLang,
+} from './lib/i18n';
+import {
   getAppLaunchHref,
   hasNativeAppSupport,
   launchNativeApp,
@@ -88,7 +94,7 @@ import {
 import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { FolderIconBadge } from './components/FolderIconBadge';
 import { PWAInstallButton } from './components/PWAInstallButton';
-import { SaveDocumentSheet } from './components/SaveDocumentSheet';
+import { SaveDocumentSheet, SavePresetKind } from './components/SaveDocumentSheet';
 import { DocumentViewerModal } from './components/DocumentViewerModal';
 import { FolderEditorModal } from './components/FolderEditorModal';
 import { PinLockScreen } from './components/PinLockScreen';
@@ -112,15 +118,41 @@ import {
 import { generateUserBarcodeToken, hashBarcodeToken } from './lib/barcodePass';
 import { tryAutoMirrorDocument } from './lib/companionVault';
 import { suggestFolderIdFromMetadata } from './lib/folderMatcher';
+import { ServiceOnboardingModal } from './components/ServiceOnboardingModal';
+import { LanguageDualSelector } from './components/LanguageDualSelector';
+import { SmartGuardGate } from './components/SmartGuardGate';
+import { SmartGuardHeaderControl } from './components/SmartGuardHeaderControl';
+import { AccountOnboardingGate } from './components/AccountOnboardingGate';
 import {
-  ProviderSetupContent,
-  ServiceOnboardingModal,
-} from './components/ServiceOnboardingModal';
+  clearSessionUnlockProof,
+  extractPostalDigits,
+  GuardLang,
+  loadGuardConfig,
+  LOCK_SMART_GUARD_NOW_EVENT,
+  OPEN_PROFILE_EVENT,
+  OPEN_SMART_GUARD_SETTINGS_EVENT,
+} from './utils/smartGuardPin';
+
+const APP_LANGUAGE_CHANGED_EVENT = 'mydoc_language_changed_v1';
 
 type ActiveTab = 'vault' | 'links' | 'settings';
 type VaultSection = 'folders' | 'scanner' | 'editor';
 
-function VaultApp() {
+interface GuardAccountSnapshot {
+  lang: GuardLang;
+  isSignedIn: boolean;
+  profileComplete: boolean;
+  fullName: string;
+  phone: string;
+  email: string;
+  postalAddress: string;
+}
+
+function VaultApp({
+  onGuardAccountChange,
+}: {
+  onGuardAccountChange?: (account: GuardAccountSnapshot) => void;
+}) {
   const [loading, setLoading] = useState(true);
   const [folders, setFolders] = useState<VaultFolder[]>([]);
   const [documents, setDocuments] = useState<VaultDocument[]>([]);
@@ -150,6 +182,7 @@ function VaultApp() {
   const [saveTargetFolderId, setSaveTargetFolderId] = useState<string>('');
   const [saveSourceApp, setSaveSourceApp] = useState<string | undefined>(undefined);
   const [saveInitialFile, setSaveInitialFile] = useState<File | null>(null);
+  const [savePresetKind, setSavePresetKind] = useState<SavePresetKind | undefined>(undefined);
 
   const [viewingDoc, setViewingDoc] = useState<VaultDocument | null>(null);
   const [folderEditorOpen, setFolderEditorOpen] = useState(false);
@@ -172,6 +205,7 @@ function VaultApp() {
 
   // Cloud Sync state
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
 
   // Settings local UI state
@@ -212,9 +246,12 @@ function VaultApp() {
         setSaveSourceApp(
           pending?.appName ||
             first.shareTitle ||
-            (settings.language === 'ar'
-              ? 'مشاركة من الإيميل / الهاتف'
-              : 'Partagé depuis e-mail / appareil')
+            pickLang(
+              settings.language,
+              'مشاركة من الإيميل / الهاتف',
+              'Partagé depuis e-mail / appareil',
+              'Shared from email / device'
+            )
         );
         setSaveSheetOpen(true);
       }
@@ -274,6 +311,7 @@ function VaultApp() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      setAuthReady(true);
       if (user) {
         void syncUserProfileToCloud(
           user.uid,
@@ -285,6 +323,79 @@ function VaultApp() {
     });
     return unsubscribe;
   }, [settings.storageMode, settings.accountProfile?.fullName]);
+
+  const isPersonalAccountComplete = Boolean(
+    settings.accountProfile?.fullName?.trim() &&
+      settings.accountProfile?.phone?.replace(/\D/g, '').length &&
+      settings.accountProfile.phone.replace(/\D/g, '').length >= 4 &&
+      (settings.accountProfile?.email?.trim() || firebaseUser?.email)
+  );
+
+  const enforceActiveLocks = useCallback((targetSettings: VaultSettings) => {
+    const hasVaultLock = Boolean(
+      targetSettings.pinHash ||
+        targetSettings.biometricCredentialId ||
+        (targetSettings.requireBarcodeToUnlock && targetSettings.barcodePassHash)
+    );
+    if (hasVaultLock) {
+      setIsUnlocked(false);
+    }
+    const guardCfg = loadGuardConfig();
+    if (guardCfg.enabled) {
+      clearSessionUnlockProof();
+      window.dispatchEvent(new CustomEvent(LOCK_SMART_GUARD_NOW_EVENT));
+    }
+  }, []);
+
+  const prevAuthenticatedRef = useRef(false);
+  useEffect(() => {
+    const isNowAuthenticated = Boolean(firebaseUser && isPersonalAccountComplete);
+    if (!loading && authReady && isNowAuthenticated && !prevAuthenticatedRef.current) {
+      enforceActiveLocks(settings);
+    }
+    if (!loading && authReady) {
+      prevAuthenticatedRef.current = isNowAuthenticated;
+    }
+  }, [loading, authReady, firebaseUser, isPersonalAccountComplete, settings, enforceActiveLocks]);
+
+  // Sync account snapshot with SmartGuardGate
+  useEffect(() => {
+    if (!onGuardAccountChange) return;
+    onGuardAccountChange({
+      lang: settings.language,
+      isSignedIn: Boolean(firebaseUser),
+      profileComplete: isPersonalAccountComplete,
+      fullName: settings.accountProfile?.fullName || firebaseUser?.displayName || '',
+      phone: settings.accountProfile?.phone || '',
+      email: settings.accountProfile?.email || firebaseUser?.email || '',
+      postalAddress: settings.accountProfile?.address || '',
+    });
+  }, [
+    onGuardAccountChange,
+    settings.language,
+    settings.accountProfile?.fullName,
+    settings.accountProfile?.phone,
+    settings.accountProfile?.email,
+    settings.accountProfile?.address,
+    firebaseUser,
+    isPersonalAccountComplete,
+  ]);
+
+  useEffect(() => {
+    const onOpenProfile = () => setAccountModalOpen(true);
+    window.addEventListener(OPEN_PROFILE_EVENT, onOpenProfile);
+    return () => window.removeEventListener(OPEN_PROFILE_EVENT, onOpenProfile);
+  }, []);
+
+  useEffect(() => {
+    const onLanguageEvent = (event: Event) => {
+      const nextLang = (event as CustomEvent<VaultLanguage>).detail;
+      if (!nextLang) return;
+      setSettings((prev) => (prev.language === nextLang ? prev : { ...prev, language: nextLang }));
+    };
+    window.addEventListener(APP_LANGUAGE_CHANGED_EVENT, onLanguageEvent);
+    return () => window.removeEventListener(APP_LANGUAGE_CHANGED_EVENT, onLanguageEvent);
+  }, []);
 
   // Handle "Open with -> MyDoc Vault" (PWA File Handling API)
   useEffect(() => {
@@ -314,7 +425,12 @@ function VaultApp() {
         setSaveInitialFile(openedFile);
         setSaveTargetFolderId(suggested);
         setSaveSourceApp(
-          lang === 'ar' ? 'فتح مباشر من ملفات الجهاز' : 'Ouvert depuis vos fichiers'
+          pickLang(
+            lang,
+            'فتح مباشر من ملفات الجهاز',
+            'Ouvert depuis vos fichiers',
+            'Opened from device files'
+          )
         );
         setSaveSheetOpen(true);
       } catch {
@@ -393,7 +509,7 @@ function VaultApp() {
   const markPendingCapture = (folder: VaultFolder, link: AppLink) => {
     const target: PendingCaptureTarget = {
       folderId: folder.id,
-      appName: lang === 'ar' ? link.labelAr : link.labelFr,
+      appName: getLocalizedLinkLabel(link, lang),
       openedAt: Date.now(),
     };
     setPendingCapture(target);
@@ -402,7 +518,7 @@ function VaultApp() {
 
   const handleOpenExternalApp = (folder: VaultFolder, link: AppLink) => {
     if (!link.url) {
-      handleOpenSaveSheet(folder.id, lang === 'ar' ? link.labelAr : link.labelFr);
+      handleOpenSaveSheet(folder.id, getLocalizedLinkLabel(link, lang));
       return;
     }
 
@@ -480,10 +596,16 @@ function VaultApp() {
     await saveSettings(nextSettings);
   };
 
-  const handleOpenSaveSheet = (folderId?: string, sourceApp?: string, initialFile?: File | null) => {
+  const handleOpenSaveSheet = (
+    folderId?: string,
+    sourceApp?: string,
+    initialFile?: File | null,
+    presetKind?: SavePresetKind
+  ) => {
     setSaveTargetFolderId(folderId || selectedFolderId || folders[0]?.id || '');
     setSaveSourceApp(sourceApp);
     setSaveInitialFile(initialFile ?? null);
+    setSavePresetKind(presetKind);
     setSaveSheetOpen(true);
   };
 
@@ -500,12 +622,12 @@ function VaultApp() {
   const getStorageLabel = (mode: StorageLocationMode | undefined) => {
     const resolved = mode ?? settings.storageMode ?? 'phone';
     if (resolved === 'cloud') {
-      return lang === 'ar' ? 'سحابية' : 'Cloud';
+      return pickLang(lang, 'سحابية', 'Cloud', 'Cloud');
     }
     if (resolved === 'both') {
-      return lang === 'ar' ? 'الهاتف + السحابة' : 'Téléphone + Cloud';
+      return pickLang(lang, 'الهاتف + السحابة', 'Téléphone + Cloud', 'Phone + Cloud');
     }
-    return lang === 'ar' ? 'في الهاتف' : 'Téléphone';
+    return pickLang(lang, 'في الهاتف', 'Téléphone', 'Phone');
   };
 
   const handleChangeStorageMode = async (mode: StorageLocationMode) => {
@@ -515,28 +637,28 @@ function VaultApp() {
     if ((mode === 'cloud' || mode === 'both') && !firebaseUser) {
       showToast(
         'ok',
-        lang === 'ar'
-          ? 'تم تفعيل وضع السحابة! سجل دخولك بحساب Google لمزامنة الوثائق سحابياً.'
-          : 'Mode Cloud sélectionné ! Connectez-vous avec Google pour synchroniser.'
+        pickLang(
+          lang,
+          'تم تفعيل وضع السحابة! سجل دخولك بحساب Google لمزامنة الوثائق سحابياً.',
+          'Mode Cloud sélectionné ! Connectez-vous avec Google pour synchroniser.',
+          'Cloud mode selected! Sign in with Google to sync your documents.'
+        )
       );
     } else {
       const label =
         mode === 'cloud'
-          ? lang === 'ar'
-            ? 'سحابية'
-            : 'Cloud'
+          ? pickLang(lang, 'سحابية', 'Cloud', 'Cloud')
           : mode === 'both'
-            ? lang === 'ar'
-              ? 'الهاتف + السحابة معاً'
-              : 'Téléphone + Cloud'
-            : lang === 'ar'
-              ? 'في الهاتف فقط'
-              : 'Téléphone uniquement';
+            ? pickLang(lang, 'الهاتف + السحابة معاً', 'Téléphone + Cloud', 'Phone + Cloud')
+            : pickLang(lang, 'في الهاتف فقط', 'Téléphone uniquement', 'Phone only');
       showToast(
         'ok',
-        lang === 'ar'
-          ? `تم ضبط خانة الذاكرة على: ${label}`
-          : `Mode de stockage réglé sur : ${label}`
+        pickLang(
+          lang,
+          `تم ضبط خانة الذاكرة على: ${label}`,
+          `Mode de stockage réglé sur : ${label}`,
+          `Storage mode set to: ${label}`
+        )
       );
     }
   };
@@ -546,27 +668,33 @@ function VaultApp() {
       const user = await loginWithGoogle();
       showToast(
         'ok',
-        lang === 'ar'
-          ? `تم ربط حساب السحابة بنجاح: ${user.email || user.displayName}`
-          : `Connecté au Cloud : ${user.email || user.displayName}`
+        pickLang(
+          lang,
+          `تم ربط حساب السحابة بنجاح: ${user.email || user.displayName}`,
+          `Connecté au Cloud : ${user.email || user.displayName}`,
+          `Connected to Cloud: ${user.email || user.displayName}`
+        )
       );
     } catch {
       showToast(
         'err',
-        lang === 'ar' ? 'تعذر تسجيل الدخول بحساب Google' : 'Connexion Google échouée'
+        pickLang(lang, 'تعذر تسجيل الدخول بحساب Google', 'Connexion Google échouée', 'Google sign-in failed')
       );
     }
   };
 
   const handleGoogleSignOut = async () => {
     try {
+      prevAuthenticatedRef.current = false;
+      setIsUnlocked(false);
+      clearSessionUnlockProof();
       await logoutFirebase();
       showToast(
         'ok',
-        lang === 'ar' ? 'تم تسجيل الخروج من السحابة' : 'Déconnecté du Cloud'
+        pickLang(lang, 'تم تسجيل الخروج من السحابة', 'Déconnecté du Cloud', 'Signed out from Cloud')
       );
     } catch {
-      showToast('err', lang === 'ar' ? 'فشل تسجيل الخروج' : 'Déconnexion échouée');
+      showToast('err', pickLang(lang, 'فشل تسجيل الخروج', 'Déconnexion échouée', 'Sign-out failed'));
     }
   };
 
@@ -594,14 +722,22 @@ function VaultApp() {
       }
       showToast(
         'ok',
-        lang === 'ar'
-          ? `تمت مزامنة ${syncedCount} وثيقة سحابياً مع حساب ${firebaseUser.email}`
-          : `${syncedCount} documents synchronisés sur le Cloud (${firebaseUser.email})`
+        pickLang(
+          lang,
+          `تمت مزامنة ${syncedCount} وثيقة سحابياً مع حساب ${firebaseUser.email}`,
+          `${syncedCount} documents synchronisés sur le Cloud (${firebaseUser.email})`,
+          `${syncedCount} documents synced to Cloud (${firebaseUser.email})`
+        )
       );
     } catch {
       showToast(
         'err',
-        lang === 'ar' ? 'حدث خطأ أثناء المزامنة السحابية' : 'Erreur de synchronisation Cloud'
+        pickLang(
+          lang,
+          'حدث خطأ أثناء المزامنة السحابية',
+          'Erreur de synchronisation Cloud',
+          'Cloud sync error'
+        )
       );
     } finally {
       setIsSyncingCloud(false);
@@ -619,7 +755,12 @@ function VaultApp() {
       if (cloudDocs.length === 0) {
         showToast(
           'ok',
-          lang === 'ar' ? 'لا توجد وثائق في السحابة حالياً' : 'Aucun document sur le Cloud'
+          pickLang(
+            lang,
+            'لا توجد وثائق في السحابة حالياً',
+            'Aucun document sur le Cloud',
+            'No documents found on Cloud'
+          )
         );
         return;
       }
@@ -660,14 +801,22 @@ function VaultApp() {
       await refreshStorage();
       showToast(
         'ok',
-        lang === 'ar'
-          ? `تم استيراد ${imported} وثيقة من السحابة بنجاح`
-          : `${imported} documents importés depuis le Cloud`
+        pickLang(
+          lang,
+          `تم استيراد ${imported} وثيقة من السحابة بنجاح`,
+          `${imported} documents importés depuis le Cloud`,
+          `${imported} documents imported from Cloud`
+        )
       );
     } catch {
       showToast(
         'err',
-        lang === 'ar' ? 'فشل استيراد الوثائق من السحابة' : 'Échec d’import Cloud'
+        pickLang(
+          lang,
+          'فشل استيراد الوثائق من السحابة',
+          'Échec d’import Cloud',
+          'Cloud import failed'
+        )
       );
     } finally {
       setIsSyncingCloud(false);
@@ -750,23 +899,36 @@ function VaultApp() {
       }
     }
 
+    const folderDisplayName = folderObj ? getLocalizedFolderName(folderObj, lang) : '';
     showToast(
       'ok',
       cloudSynced
-        ? lang === 'ar'
-          ? `تم حفظ "${docToSave.title}" في الهاتف وتمت مزامنته سحابياً بنجاح!`
-          : `"${docToSave.title}" enregistré et synchronisé sur le Cloud !`
+        ? pickLang(
+            lang,
+            `تم حفظ "${docToSave.title}" في الهاتف وتمت مزامنته سحابياً بنجاح!`,
+            `"${docToSave.title}" enregistré et synchronisé sur le Cloud !`,
+            `"${docToSave.title}" saved and synced to Cloud!`
+          )
         : (docToSave.storageLocation === 'cloud' || docToSave.storageLocation === 'both') && !firebaseUser
-          ? lang === 'ar'
-            ? `تم حفظ "${docToSave.title}" في الهاتف. سجل دخولك بـ Google لتفعيل المزامنة السحابية.`
-            : `"${docToSave.title}" enregistré localement. Connectez-vous avec Google pour synchroniser.`
+          ? pickLang(
+              lang,
+              `تم حفظ "${docToSave.title}" في الهاتف. سجل دخولك بـ Google لتفعيل المزامنة السحابية.`,
+              `"${docToSave.title}" enregistré localement. Connectez-vous avec Google pour synchroniser.`,
+              `"${docToSave.title}" saved locally. Sign in with Google to sync.`
+            )
           : mirrorStatus === 'synced'
-            ? lang === 'ar'
-              ? `تم حفظ "${docToSave.title}" في ملف ${folderObj?.nameAr ?? ''} + نسخة في Mes Documents`
-              : `"${docToSave.title}" enregistré dans ${folderObj?.nameFr ?? ''} + copié dans Mes Documents`
-            : lang === 'ar'
-              ? `تم حفظ "${docToSave.title}" في ملف ${folderObj?.nameAr ?? ''}`
-              : `"${docToSave.title}" enregistré dans ${folderObj?.nameFr ?? ''}`
+            ? pickLang(
+                lang,
+                `تم حفظ "${docToSave.title}" في ملف ${folderDisplayName} + نسخة في Mes Documents`,
+                `"${docToSave.title}" enregistré dans ${folderDisplayName} + copié dans Mes Documents`,
+                `"${docToSave.title}" saved in ${folderDisplayName} + copied to Mes Documents`
+              )
+            : pickLang(
+                lang,
+                `تم حفظ "${docToSave.title}" في ملف ${folderDisplayName}`,
+                `"${docToSave.title}" enregistré dans ${folderDisplayName}`,
+                `"${docToSave.title}" saved in ${folderDisplayName}`
+              )
     );
   };
 
@@ -808,14 +970,17 @@ function VaultApp() {
     const updatedDocs = await getAllDocuments();
     setDocuments(updatedDocs);
     await refreshStorage();
-    showToast('ok', lang === 'ar' ? 'تم حذف الوثيقة من الخزنة' : 'Document supprimé');
+    showToast(
+      'ok',
+      pickLang(lang, 'تم حذف الوثيقة من الخزنة', 'Document supprimé', 'Document deleted')
+    );
   };
 
   const handleSaveFolder = async (folder: VaultFolder) => {
     await saveFolder(folder);
     const updatedFolders = await getAllFolders();
     setFolders(updatedFolders);
-    showToast('ok', lang === 'ar' ? 'تم حفظ الملف بنجاح' : 'Dossier enregistré');
+    showToast('ok', pickLang(lang, 'تم حفظ الملف بنجاح', 'Dossier enregistré', 'Folder saved'));
   };
 
   const handleApplyProviderSelection = async (
@@ -838,46 +1003,13 @@ function VaultApp() {
 
     showToast(
       'ok',
-      lang === 'ar'
-        ? 'تم تحديث قائمة بنوكك ومؤسساتك بنجاح'
-        : 'Vos banques et organismes ont été mis à jour'
+      pickLang(
+        lang,
+        'تم تحديث قائمة بنوكك ومؤسساتك بنجاح',
+        'Vos banques et organismes ont été mis à jour',
+        'Your banks and providers have been updated'
+      )
     );
-  };
-
-  const handleSkipProviderSetup = async () => {
-    const legacyDefaults = new Set([
-      'link-mutuelle-alan',
-      'link-mutuelle-harmonie',
-      'link-bank-ca',
-      'link-bank-bnp',
-      'link-bank-lbp',
-      'link-bank-bourso',
-      'link-edf',
-      'link-engie',
-      'link-free',
-      'link-orange',
-      'link-sfr',
-      'link-bouygues',
-    ]);
-
-    let foldersChanged = false;
-    for (const folder of folders) {
-      const cleaned = folder.links.filter((l) => !legacyDefaults.has(l.id));
-      if (cleaned.length !== folder.links.length) {
-        await saveFolder({ ...folder, links: cleaned });
-        foldersChanged = true;
-      }
-    }
-    if (foldersChanged) {
-      setFolders(await getAllFolders());
-    }
-
-    const nextSettings: VaultSettings = {
-      ...settings,
-      providersConfigured: true,
-    };
-    setSettings(nextSettings);
-    await saveSettings(nextSettings);
   };
 
   const handleDeleteFolder = async (folderId: string) => {
@@ -892,7 +1024,7 @@ function VaultApp() {
       setSelectedFolderId(null);
     }
     await refreshStorage();
-    showToast('ok', lang === 'ar' ? 'تم حذف الملف' : 'Dossier supprimé');
+    showToast('ok', pickLang(lang, 'تم حذف الملف', 'Dossier supprimé', 'Folder deleted'));
   };
 
   const handleDismissPending = async () => {
@@ -905,7 +1037,12 @@ function VaultApp() {
     if (!/^\d{4}$/.test(newPin)) {
       showToast(
         'err',
-        lang === 'ar' ? 'يرجى إدخال 4 أرقام فقط' : 'Veuillez saisir exactement 4 chiffres'
+        pickLang(
+          lang,
+          'يرجى إدخال 4 أرقام فقط',
+          'Veuillez saisir exactement 4 chiffres',
+          'Please enter exactly 4 digits'
+        )
       );
       return;
     }
@@ -914,14 +1051,14 @@ function VaultApp() {
     setSettings(next);
     await saveSettings(next);
     setNewPin('');
-    showToast('ok', lang === 'ar' ? 'تم تفعيل رمز القفل بنجاح' : 'Code PIN activé');
+    showToast('ok', pickLang(lang, 'تم تفعيل رمز القفل بنجاح', 'Code PIN activé', 'PIN enabled'));
   };
 
   const handleRemovePin = async () => {
     const next = { ...settings, pinHash: null };
     setSettings(next);
     await saveSettings(next);
-    showToast('ok', lang === 'ar' ? 'تم إلغاء رمز القفل' : 'Code PIN désactivé');
+    showToast('ok', pickLang(lang, 'تم إلغاء رمز القفل', 'Code PIN désactivé', 'PIN disabled'));
   };
 
   const handleToggleDarkMode = async () => {
@@ -930,16 +1067,7 @@ function VaultApp() {
     await saveSettings(next);
   };
 
-  const handleToggleLanguage = async () => {
-    const next: VaultSettings = {
-      ...settings,
-      language: settings.language === 'ar' ? 'fr' : 'ar',
-    };
-    setSettings(next);
-    await saveSettings(next);
-  };
-
-  const handleSelectLanguage = async (nextLang: 'ar' | 'fr') => {
+  const handleSelectLanguage = async (nextLang: VaultLanguage) => {
     if (nextLang === settings.language) return;
     const next: VaultSettings = {
       ...settings,
@@ -961,9 +1089,15 @@ function VaultApp() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('ok', lang === 'ar' ? 'تم تنزيل النسخة الاحتياطية' : 'Sauvegarde téléchargée');
+      showToast(
+        'ok',
+        pickLang(lang, 'تم تنزيل النسخة الاحتياطية', 'Sauvegarde téléchargée', 'Backup downloaded')
+      );
     } catch {
-      showToast('err', lang === 'ar' ? 'فشل تصدير النسخة الاحتياطية' : 'Échec de l’export');
+      showToast(
+        'err',
+        pickLang(lang, 'فشل تصدير النسخة الاحتياطية', 'Échec de l’export', 'Backup export failed')
+      );
     }
   };
 
@@ -978,12 +1112,18 @@ function VaultApp() {
       await refreshStorage();
       showToast(
         'ok',
-        lang === 'ar'
-          ? `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة`
-          : `${res.foldersCount} dossiers et ${res.documentsCount} documents restaurés`
+        pickLang(
+          lang,
+          `تمت استعادة ${res.foldersCount} ملف و ${res.documentsCount} وثيقة`,
+          `${res.foldersCount} dossiers et ${res.documentsCount} documents restaurés`,
+          `Restored ${res.foldersCount} folders and ${res.documentsCount} documents`
+        )
       );
     } catch {
-      showToast('err', lang === 'ar' ? 'ملف النسخة الاحتياطية غير صالح' : 'Fichier invalide');
+      showToast(
+        'err',
+        pickLang(lang, 'ملف النسخة الاحتياطية غير صالح', 'Fichier invalide', 'Invalid backup file')
+      );
     }
   };
 
@@ -996,7 +1136,12 @@ function VaultApp() {
     await saveSettings(next);
     showToast(
       'ok',
-      lang === 'ar' ? 'تم حفظ بيانات الحساب بنجاح' : 'Profil du compte enregistré'
+      pickLang(
+        lang,
+        'تم حفظ بيانات الحساب بنجاح',
+        'Profil du compte enregistré',
+        'Account profile saved'
+      )
     );
   };
 
@@ -1113,10 +1258,12 @@ function VaultApp() {
         doc.fileName.toLowerCase().includes(q) ||
         (doc.notes && doc.notes.toLowerCase().includes(q)) ||
         (folder &&
-          (folder.nameAr.toLowerCase().includes(q) || folder.nameFr.toLowerCase().includes(q)))
+          (folder.nameAr.toLowerCase().includes(q) ||
+            folder.nameFr.toLowerCase().includes(q) ||
+            getLocalizedFolderName(folder, lang).toLowerCase().includes(q)))
       );
     });
-  }, [searchQuery, spaceDocuments, spaceFolders]);
+  }, [searchQuery, spaceDocuments, spaceFolders, lang]);
 
   const pinnedOrExpiringDocs = useMemo(() => {
     return spaceDocuments.filter((d) => {
@@ -1136,16 +1283,46 @@ function VaultApp() {
     }
   };
 
-  if (loading) {
+  if (loading || !authReady) {
     return (
       <div className="flex min-h-dvh items-center justify-center bg-slate-50 dark:bg-slate-950">
         <div className="text-center">
           <div className="mx-auto h-10 w-10 animate-spin rounded-full border-2 border-slate-200 border-t-teal-700" />
           <p className="mt-3 text-sm font-medium text-slate-600 dark:text-slate-400">
-            جاري فتح الخزنة...
+            {pickLang(lang, 'جاري فتح الخزنة...', 'Ouverture du coffre...', 'Opening vault...')}
           </p>
         </div>
       </div>
+    );
+  }
+
+  if (!firebaseUser || !isPersonalAccountComplete) {
+    return (
+      <AccountOnboardingGate
+        firebaseUser={firebaseUser}
+        settings={settings}
+        lang={lang}
+        onSelectLanguage={(nextLang) => void handleSelectLanguage(nextLang)}
+        onGoogleSignIn={async () => {
+          await loginWithGoogle();
+        }}
+        onSignOut={async () => {
+          prevAuthenticatedRef.current = false;
+          setIsUnlocked(false);
+          clearSessionUnlockProof();
+          await logoutFirebase();
+        }}
+        onSaveProfile={async (nextProfile) => {
+          await handleSaveAccountProfile(nextProfile);
+          enforceActiveLocks({ ...settings, accountProfile: nextProfile });
+        }}
+        onUpdateSettings={async (next) => {
+          setSettings(next);
+          await saveSettings(next);
+        }}
+        onChangeStorageMode={handleChangeStorageMode}
+        onNotify={showToast}
+      />
     );
   }
 
@@ -1164,6 +1341,20 @@ function VaultApp() {
         requireLocationToUnlock={settings.requireLocationToUnlock}
         barcodePassHash={settings.barcodePassHash}
         requireBarcodeToUnlock={settings.requireBarcodeToUnlock}
+        userEmail={settings.accountProfile?.email || firebaseUser?.email || ''}
+        onRequestGoogleSignIn={async () => {
+          const user = await loginWithGoogle();
+          return { email: user.email };
+        }}
+        onResetBarcode={async (newToken, newHash) => {
+          const next = {
+            ...settings,
+            barcodePassToken: newToken,
+            barcodePassHash: newHash,
+          };
+          setSettings(next);
+          await saveSettings(next);
+        }}
         lang={lang}
         onUnlock={() => {
           setIsUnlocked(true);
@@ -1182,28 +1373,292 @@ function VaultApp() {
       onDragLeave={() => setIsDraggingFile(false)}
       onDrop={handleDropFile}
     >
-      {/* Top Bar (Strict 3-Zone Contract) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/90 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/90">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:px-6">
-          {/* Zone 1: Brand Title */}
+      {/* Sticky Top Header: Row 1 (Brand + Account + Language + Actions) & Row 2 (4 Fixed Horizontal Quick-Add Buttons) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="mx-auto max-w-7xl px-3 sm:px-6">
+          {/* Row 1: Brand Title + Account + Language + Desktop Nav + Lock/Install */}
+          <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+            {/* Start Group: App Name + Account + Language Selector right next to each other */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('vault');
+                  setSelectedFolderId(null);
+                }}
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap text-right focus-visible:outline-2 focus-visible:outline-teal-700"
+              >
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-white">
+                  <ShieldCheck className="h-4 w-4" />
+                </div>
+                <span className="font-display text-sm font-bold tracking-tight text-slate-900 sm:text-base dark:text-white">
+                  {pickLang(lang, 'My Document', 'My Document', 'My Document')}
+                </span>
+              </button>
+
+              {/* Fixed Account Button next to app name */}
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                aria-label={pickLang(lang, 'حسابي', 'Mon compte', 'My account')}
+                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-[11px] font-bold text-slate-900 transition-colors hover:border-teal-600 hover:bg-teal-50/60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:border-teal-500"
+              >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-md bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                  {settings.accountProfile?.avatarDataUrl ? (
+                    <img
+                      src={settings.accountProfile.avatarDataUrl}
+                      alt={
+                        settings.accountProfile.fullName ||
+                        pickLang(lang, 'حسابي', 'Mon compte', 'My account')
+                      }
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <User className="h-3.5 w-3.5" />
+                  )}
+                </span>
+                <span className="max-w-[90px] truncate whitespace-nowrap">
+                  {settings.accountProfile?.fullName?.trim() ||
+                    pickLang(lang, 'حسابي', 'Mon compte', 'Account')}
+                </span>
+              </button>
+
+              {/* Compact Sign In / Sign Out slot right next to Account */}
+              <button
+                type="button"
+                onClick={() =>
+                  void (firebaseUser ? handleGoogleSignOut() : handleGoogleSignIn())
+                }
+                aria-label={
+                  firebaseUser
+                    ? pickLang(lang, 'تسجيل الخروج من التطبيق', 'Se déconnecter', 'Sign out')
+                    : pickLang(lang, 'تسجيل الدخول إلى التطبيق', 'Se connecter', 'Sign in')
+                }
+                title={
+                  firebaseUser
+                    ? pickLang(lang, 'تسجيل الخروج', 'Déconnexion', 'Sign out')
+                    : pickLang(lang, 'تسجيل الدخول', 'Connexion', 'Sign in')
+                }
+                className={`inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-xl border px-2 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                  firebaseUser
+                    ? 'border-slate-200 bg-slate-50 text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-rose-800 dark:hover:bg-rose-950/60 dark:hover:text-rose-300'
+                    : 'border-teal-600 bg-teal-50 text-teal-800 hover:bg-teal-100 dark:border-teal-500 dark:bg-teal-950/60 dark:text-teal-200'
+                }`}
+              >
+                {firebaseUser ? (
+                  <>
+                    <LogOut className="h-3.5 w-3.5 shrink-0" />
+                    <span>{pickLang(lang, 'خروج', 'Sortir', 'Sign out')}</span>
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="h-3.5 w-3.5 shrink-0" />
+                    <span>{pickLang(lang, 'دخول', 'Entrer', 'Sign in')}</span>
+                  </>
+                )}
+              </button>
+
+              {/* Fixed Collapsible Guard Pill right next to Account */}
+              <SmartGuardHeaderControl lang={lang} appName="MyDoc Vault" />
+
+              {/* Fixed Dual Language Selector next to Account & App Name */}
+              <LanguageDualSelector
+                lang={lang}
+                onSelectLanguage={(nextLang) => void handleSelectLanguage(nextLang)}
+                compact
+              />
+            </div>
+
+            {/* Desktop Navigation Links (5-section contract) */}
+            <nav className="hidden items-center gap-4 text-xs font-semibold text-slate-600 xl:flex dark:text-slate-300">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('vault');
+                  setVaultWindow('documents');
+                  setVaultSection('folders');
+                  setSelectedFolderId(null);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+                  activeTab === 'vault' && vaultWindow === 'documents'
+                    ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                    : ''
+                }`}
+              >
+                {pickLang(lang, 'وثائقي', 'Mes Documents', 'My Documents')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('vault');
+                  setVaultWindow('photos');
+                  setSelectedFolderId(null);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+                  activeTab === 'vault' && vaultWindow === 'photos'
+                    ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                    : ''
+                }`}
+              >
+                {pickLang(lang, 'صوري', 'Mes Photos', 'My Photos')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('vault');
+                  setVaultWindow('video');
+                  setSelectedFolderId(null);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+                  activeTab === 'vault' && vaultWindow === 'video'
+                    ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                    : ''
+                }`}
+              >
+                {pickLang(lang, 'فيديوهاتي', 'Mes Vidéos', 'My Videos')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('vault');
+                  setVaultWindow('audio');
+                  setSelectedFolderId(null);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+                  activeTab === 'vault' && vaultWindow === 'audio'
+                    ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                    : ''
+                }`}
+              >
+                {pickLang(lang, 'صوتياتي', 'Mes Audios', 'My Audios')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('settings');
+                  setSelectedFolderId(null);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+                  activeTab === 'settings'
+                    ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                    : ''
+                }`}
+              >
+                {pickLang(lang, 'الإعدادات', 'Réglages', 'Settings')}
+              </button>
+            </nav>
+
+            {/* Right Controls: Install + Lock */}
+            <div className="flex shrink-0 items-center gap-1.5">
+              <PWAInstallButton lang={lang} />
+              {vaultLockConfigured && (
+                <button
+                  type="button"
+                  onClick={() => setIsUnlocked(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  title={pickLang(lang, 'قفل الخزنة الآن', 'Verrouiller', 'Lock vault')}
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: 4 Fixed Horizontal Quick-Add Buttons (Documents / Photos / Video / Audio) */}
+          <div
+            aria-label={pickLang(
+              lang,
+              'إضافة وتسجيل سريع في الملفات',
+              'Ajout rapide et enregistrement par dossier',
+              'Quick add & record into folder'
+            )}
+            className="grid grid-cols-4 gap-1.5 border-t border-slate-100 py-2 dark:border-slate-800/80"
+          >
+            {(
+              [
+                {
+                  kind: 'doc' as SavePresetKind,
+                  icon: FileText,
+                  ar: 'إضافة وثيقة',
+                  fr: 'Ajouter doc',
+                  en: 'Add doc',
+                },
+                {
+                  kind: 'photo' as SavePresetKind,
+                  icon: Camera,
+                  ar: 'إضافة صورة',
+                  fr: 'Ajouter photo',
+                  en: 'Add photo',
+                },
+                {
+                  kind: 'video' as SavePresetKind,
+                  icon: Video,
+                  ar: 'إضافة فيديو',
+                  fr: 'Ajouter vidéo',
+                  en: 'Add video',
+                },
+                {
+                  kind: 'audio' as SavePresetKind,
+                  icon: Mic,
+                  ar: 'إضافة صوت',
+                  fr: 'Ajouter audio',
+                  en: 'Add audio',
+                },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.kind}
+                  type="button"
+                  onClick={() =>
+                    handleOpenSaveSheet(
+                      selectedFolderId || spaceFolders[0]?.id || folders[0]?.id,
+                      undefined,
+                      null,
+                      item.kind
+                    )
+                  }
+                  className="flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 px-1 py-1 text-center text-[10px] font-bold leading-tight text-slate-800 transition-colors hover:border-teal-600 hover:bg-teal-50/80 hover:text-teal-900 sm:flex-row sm:gap-1.5 sm:px-2 sm:text-xs dark:border-slate-700/80 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-teal-500 dark:hover:bg-teal-950/50"
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0 text-teal-700 sm:h-4 sm:w-4 dark:text-teal-400" />
+                  <span className="truncate">{pickLang(lang, item.ar, item.fr, item.en)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Container */}
+      <main className="mx-auto max-w-7xl px-4 pb-24 pt-4 sm:px-6 lg:pb-16">
+        {/* Compact Companion Vault & Desktop Nav row (for lg-xl screens) */}
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('vault');
-              setSelectedFolderId(null);
-            }}
-            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-right focus-visible:outline-2 focus-visible:outline-teal-700"
+            onClick={() => setCompanionModalOpen(true)}
+            aria-label={pickLang(
+              lang,
+              'خزنة مرافقة دائمة (Mes Documents)',
+              'Coffre compagnon permanent (Mes Documents)',
+              'Permanent companion vault (Mes Documents)'
+            )}
+            className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
+              settings.companionFolderName
+                ? 'border-teal-700/50 bg-teal-50 text-teal-900 hover:bg-teal-100/70 dark:border-teal-500/50 dark:bg-teal-950/60 dark:text-teal-200'
+                : 'border-slate-200 bg-white text-slate-900 hover:border-teal-600 hover:bg-teal-50/60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:border-teal-500'
+            }`}
           >
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-teal-700 text-white">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
-            <span className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-white">
-              {lang === 'ar' ? 'خزنة وثائقي' : 'MyDoc Vault'}
+            <FolderSync className="h-3.5 w-3.5 shrink-0 text-teal-700 dark:text-teal-400" />
+            <span className="max-w-[180px] truncate">
+              {settings.companionFolderName
+                ? settings.companionFolderName
+                : pickLang(lang, 'خزنة مرافقة', 'Coffre compagnon', 'Companion vault')}
             </span>
           </button>
 
-          {/* Zone 2: Desktop Navigation Links */}
-          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 lg:flex dark:text-slate-300">
+          <nav className="hidden items-center gap-4 text-xs font-semibold text-slate-600 lg:flex xl:hidden dark:text-slate-300">
             <button
               type="button"
               onClick={() => {
@@ -1212,29 +1667,58 @@ function VaultApp() {
                 setVaultSection('folders');
                 setSelectedFolderId(null);
               }}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
-                activeTab === 'vault' && vaultSection === 'folders'
-                  ? 'border-b-2 border-teal-700 font-semibold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+              className={`whitespace-nowrap shrink-0 py-1 ${
+                activeTab === 'vault' && vaultWindow === 'documents'
+                  ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
                   : ''
               }`}
             >
-              {lang === 'ar' ? 'ملفاتي' : 'Dossiers'}
+              {pickLang(lang, 'وثائقي', 'Mes Documents', 'My Documents')}
             </button>
             <button
               type="button"
               onClick={() => {
                 setActiveTab('vault');
-                setVaultWindow('documents');
-                setVaultSection('scanner');
+                setVaultWindow('photos');
                 setSelectedFolderId(null);
               }}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
-                activeTab === 'vault' && vaultSection === 'scanner'
-                  ? 'border-b-2 border-teal-700 font-semibold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+              className={`whitespace-nowrap shrink-0 py-1 ${
+                activeTab === 'vault' && vaultWindow === 'photos'
+                  ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
                   : ''
               }`}
             >
-              {lang === 'ar' ? 'تصوير' : 'Scanner'}
+              {pickLang(lang, 'صوري', 'Mes Photos', 'My Photos')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('vault');
+                setVaultWindow('video');
+                setSelectedFolderId(null);
+              }}
+              className={`whitespace-nowrap shrink-0 py-1 ${
+                activeTab === 'vault' && vaultWindow === 'video'
+                  ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                  : ''
+              }`}
+            >
+              {pickLang(lang, 'فيديوهاتي', 'Mes Vidéos', 'My Videos')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('vault');
+                setVaultWindow('audio');
+                setSelectedFolderId(null);
+              }}
+              className={`whitespace-nowrap shrink-0 py-1 ${
+                activeTab === 'vault' && vaultWindow === 'audio'
+                  ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                  : ''
+              }`}
+            >
+              {pickLang(lang, 'صوتياتي', 'Mes Audios', 'My Audios')}
             </button>
             <button
               type="button"
@@ -1242,121 +1726,21 @@ function VaultApp() {
                 setActiveTab('settings');
                 setSelectedFolderId(null);
               }}
-              className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-slate-900 dark:hover:text-white ${
+              className={`whitespace-nowrap shrink-0 py-1 ${
                 activeTab === 'settings'
-                  ? 'border-b-2 border-teal-700 font-semibold text-teal-800 dark:border-teal-400 dark:text-teal-300'
+                  ? 'border-b-2 border-teal-700 font-bold text-teal-800 dark:border-teal-400 dark:text-teal-300'
                   : ''
               }`}
             >
-              {lang === 'ar' ? 'الإعدادات' : 'Réglages'}
+              {pickLang(lang, 'الإعدادات', 'Réglages', 'Settings')}
             </button>
           </nav>
-
-          {/* Zone 3: Primary Action + Install */}
-          <div className="flex shrink-0 items-center gap-2">
-            <PWAInstallButton lang={lang} />
-            {vaultLockConfigured && (
-              <button
-                type="button"
-                onClick={() => setIsUnlocked(false)}
-                className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-                title={lang === 'ar' ? 'قفل الخزنة الآن' : 'Verrouiller'}
-              >
-                <Lock className="h-4 w-4" />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() =>
-                handleOpenSaveSheet(selectedFolderId || spaceFolders[0]?.id || folders[0]?.id)
-              }
-              className="hidden min-h-[40px] items-center gap-2 whitespace-nowrap shrink-0 rounded-xl bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 sm:inline-flex dark:bg-teal-700 dark:hover:bg-teal-600"
-            >
-              <Plus className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'حفظ وثيقة' : 'Ajouter'}</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Container */}
-      <main className="mx-auto max-w-7xl px-4 pb-24 pt-5 sm:px-6 lg:pb-12">
-        {/* Top Utility Strip: 100% Offline Status + Instant Language Switcher */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900">
-          <button
-            type="button"
-            onClick={() => setAccountModalOpen(true)}
-            aria-label={lang === 'ar' ? 'حسابي' : 'Mon compte'}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 transition-colors hover:border-teal-600 hover:bg-teal-50/60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:border-teal-500"
-          >
-            <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
-              {settings.accountProfile?.avatarDataUrl ? (
-                <img
-                  src={settings.accountProfile.avatarDataUrl}
-                  alt={
-                    settings.accountProfile.fullName ||
-                    (lang === 'ar' ? 'حسابي' : 'Mon compte')
-                  }
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <User className="h-3.5 w-3.5" />
-              )}
-            </span>
-            <span className="max-w-[140px] truncate whitespace-nowrap">
-              {settings.accountProfile?.fullName?.trim() ||
-                (lang === 'ar' ? 'حسابي' : 'Mon compte')}
-            </span>
-          </button>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <label className="flex shrink-0 items-center gap-1.5">
-              <Languages className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-              <span className="sr-only">
-                {lang === 'ar' ? 'لغة التطبيق' : 'Langue de l’application'}
-              </span>
-              <select
-                aria-label={lang === 'ar' ? 'لغة التطبيق' : 'Langue de l’application'}
-                value={lang}
-                onChange={(e) => void handleSelectLanguage(e.target.value as 'ar' | 'fr')}
-                className="min-h-[44px] rounded-xl border border-slate-200 bg-slate-50 px-3 text-xs font-bold text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <option value="ar">العربية</option>
-                <option value="fr">Français</option>
-              </select>
-            </label>
-
-            <button
-              type="button"
-              onClick={() => setCompanionModalOpen(true)}
-              aria-label={
-                lang === 'ar'
-                  ? 'خزنة مرافقة دائمة (Mes Documents)'
-                  : 'Coffre compagnon permanent (Mes Documents)'
-              }
-              className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3 text-xs font-bold transition-colors ${
-                settings.companionFolderName
-                  ? 'border-teal-700/50 bg-teal-50 text-teal-900 hover:bg-teal-100/70 dark:border-teal-500/50 dark:bg-teal-950/60 dark:text-teal-200'
-                  : 'border-slate-200 bg-slate-50 text-slate-900 hover:border-teal-600 hover:bg-teal-50/60 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:border-teal-500'
-              }`}
-            >
-              <FolderSync className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-              <span className="max-w-[150px] truncate">
-                {settings.companionFolderName
-                  ? settings.companionFolderName
-                  : lang === 'ar'
-                    ? 'خزنة مرافقة'
-                    : 'Coffre compagnon'}
-              </span>
-            </button>
-          </div>
         </div>
 
         {!isOnline && (
           <div className="mb-4 flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
             <WifiOff className="h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-            <span>{lang === 'ar' ? 'بدون إنترنت' : 'Hors ligne'}</span>
+            <span>{pickLang(lang, 'بدون إنترنت', 'Hors ligne', 'Offline')}</span>
           </div>
         )}
 
@@ -1364,14 +1748,14 @@ function VaultApp() {
           <div className="mb-4 flex items-center justify-between gap-2 rounded-2xl border border-teal-200/80 bg-teal-50/90 px-3 py-2 text-xs dark:border-teal-900/60 dark:bg-teal-950/50">
             <span className="flex items-center gap-2 font-semibold text-teal-900 dark:text-teal-200">
               <Cloud className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-              {lang === 'ar' ? 'السحابة غير متصلة' : 'Cloud non connecté'}
+              {pickLang(lang, 'السحابة غير متصلة', 'Cloud non connecté', 'Cloud disconnected')}
             </span>
             <button
               type="button"
               onClick={() => void handleGoogleSignIn()}
               className="shrink-0 rounded-xl bg-teal-700 px-3 py-1.5 font-bold text-white hover:bg-teal-800"
             >
-              {lang === 'ar' ? 'دخول Google' : 'Connexion Google'}
+              {pickLang(lang, 'دخول Google', 'Connexion Google', 'Google Sign-in')}
             </button>
           </div>
         )}
@@ -1399,14 +1783,20 @@ function VaultApp() {
               <FolderIconBadge icon={pendingFolder.icon} color={pendingFolder.color} size="md" />
               <div>
                 <p className="text-sm font-bold text-slate-900 dark:text-white">
-                  {lang === 'ar'
-                    ? `هل قمت بتحميل شهادة من ${pendingCapture.appName}؟`
-                    : `Vous avez téléchargé un document depuis ${pendingCapture.appName} ?`}
+                  {pickLang(
+                    lang,
+                    `هل قمت بتحميل شهادة من ${pendingCapture.appName}؟`,
+                    `Vous avez téléchargé un document depuis ${pendingCapture.appName} ?`,
+                    `Did you download a document from ${pendingCapture.appName}?`
+                  )}
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  {lang === 'ar'
-                    ? `سيتم حفظها تلقائياً داخل ملف "${pendingFolder.nameAr}" في ذاكرة الهاتف.`
-                    : `Il sera classé directement dans "${pendingFolder.nameFr}".`}
+                  {pickLang(
+                    lang,
+                    `سيتم حفظها تلقائياً داخل ملف "${getLocalizedFolderName(pendingFolder, lang)}" في ذاكرة الهاتف.`,
+                    `Il sera classé directement dans "${getLocalizedFolderName(pendingFolder, lang)}".`,
+                    `It will be saved directly into "${getLocalizedFolderName(pendingFolder, lang)}".`
+                  )}
                 </p>
               </div>
             </div>
@@ -1418,9 +1808,12 @@ function VaultApp() {
                 }
                 className="min-h-[44px] flex-1 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 sm:flex-initial"
               >
-                {lang === 'ar'
-                  ? `حفظ في ملف ${pendingFolder.nameAr}`
-                  : `Enregistrer dans ${pendingFolder.nameFr}`}
+                {pickLang(
+                  lang,
+                  `حفظ في ملف ${getLocalizedFolderName(pendingFolder, lang)}`,
+                  `Enregistrer dans ${getLocalizedFolderName(pendingFolder, lang)}`,
+                  `Save to ${getLocalizedFolderName(pendingFolder, lang)}`
+                )}
               </button>
               <button
                 type="button"
@@ -1434,44 +1827,62 @@ function VaultApp() {
           </div>
         )}
 
-        {/* Clean 4-Tab Bar: Documents / Photos / Video / Audio */}
+        {/* 3 Action Buttons above folders: Scanner / Create Word / Create PDF */}
         {activeTab === 'vault' && vaultSection === 'folders' && !selectedFolder && (
           <div
-            role="tablist"
-            aria-label={lang === 'ar' ? 'الأقسام' : 'Catégories'}
-            className="mb-5 grid grid-cols-4 gap-1.5 rounded-2xl border border-slate-200 bg-slate-100/90 p-1.5 dark:border-slate-800 dark:bg-slate-900"
+            aria-label={pickLang(lang, 'إنشاء ومسح الوثائق', 'Scanner & création', 'Scan & create')}
+            className="mb-4 grid grid-cols-3 gap-2"
           >
-            {(
-              [
-                { id: 'documents' as VaultWindow, icon: FileText, ar: 'الوثائق', fr: 'Docs' },
-                { id: 'photos' as VaultWindow, icon: ImageIcon, ar: 'الصور', fr: 'Photos' },
-                { id: 'video' as VaultWindow, icon: Video, ar: 'الفيديو', fr: 'Vidéos' },
-                { id: 'audio' as VaultWindow, icon: Headphones, ar: 'الصوت', fr: 'Audio' },
-              ] as const
-            ).map((win) => {
-              const Icon = win.icon;
-              const active = vaultWindow === win.id;
-              return (
-                <button
-                  key={win.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setVaultWindow(win.id);
-                    setSelectedFolderId(null);
-                  }}
-                  className={`flex min-h-[46px] flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-xs font-bold transition-colors sm:flex-row sm:gap-2 ${
-                    active
-                      ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{lang === 'ar' ? win.ar : win.fr}</span>
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() => {
+                setScannerInitialFolderId(spaceFolders[0]?.id || folders[0]?.id);
+                setVaultWindow('documents');
+                setVaultSection('scanner');
+              }}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-2xl bg-teal-700 px-2 py-2 text-xs font-bold text-white transition-colors hover:bg-teal-800 sm:flex-row sm:gap-2"
+            >
+              <Camera className="h-4 w-4 shrink-0" />
+              <span className="max-w-full truncate">
+                {pickLang(lang, 'سكانير', 'Scanner', 'Scanner')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditorInitialConfig({
+                  mode: 'word',
+                  folderId: spaceFolders[0]?.id || folders[0]?.id || '',
+                });
+                setVaultWindow('documents');
+                setVaultSection('editor');
+              }}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-2xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold text-slate-900 transition-colors hover:border-teal-600 hover:bg-teal-50/60 sm:flex-row sm:gap-2 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-teal-500 dark:hover:bg-teal-950/40"
+            >
+              <FileText className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <span className="max-w-full truncate">
+                {pickLang(lang, 'إنشاء Word', 'Créer Word', 'Create Word')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditorInitialConfig({
+                  mode: 'pdf',
+                  folderId: spaceFolders[0]?.id || folders[0]?.id || '',
+                });
+                setVaultWindow('documents');
+                setVaultSection('editor');
+              }}
+              className="flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-2xl border border-slate-200 bg-white px-2 py-2 text-xs font-bold text-slate-900 transition-colors hover:border-teal-600 hover:bg-teal-50/60 sm:flex-row sm:gap-2 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-teal-500 dark:hover:bg-teal-950/40"
+            >
+              <FilePlus2 className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span className="max-w-full truncate">
+                {pickLang(lang, 'إنشاء PDF', 'Créer PDF', 'Create PDF')}
+              </span>
+            </button>
           </div>
         )}
 
@@ -1491,7 +1902,7 @@ function VaultApp() {
                 ) : (
                   <ArrowLeft className="h-4 w-4" />
                 )}
-                <span>{lang === 'ar' ? 'رجوع للملفات' : 'Retour aux dossiers'}</span>
+                <span>{pickLang(lang, 'رجوع للملفات', 'Retour aux dossiers', 'Back to folders')}</span>
               </button>
             </div>
           )}
@@ -1548,68 +1959,48 @@ function VaultApp() {
           vaultWindow === 'documents' &&
           vaultSection === 'folders' && (
           <div className="space-y-5">
-            {/* Simple Action Row: Search + Scan + New Folder */}
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={lang === 'ar' ? 'بحث...' : 'Rechercher...'}
-                  className="min-h-[46px] w-full rounded-2xl border border-slate-200 bg-white pr-10 pl-4 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
-                />
-              </div>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setVaultSection('scanner')}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl bg-teal-700 px-5 text-sm font-bold text-white hover:bg-teal-800 sm:flex-initial"
-                >
-                  <Camera className="h-4 w-4" />
-                  <span>{lang === 'ar' ? 'تصوير' : 'Scanner'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingFolder(null);
-                    setFolderEditorOpen(true);
-                  }}
-                  className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-2xl border border-slate-200 bg-white px-4 text-sm font-bold text-slate-800 hover:bg-slate-50 sm:flex-initial dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  <FolderPlus className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                  <span>{lang === 'ar' ? 'ملف جديد' : 'Nouveau'}</span>
-                </button>
-              </div>
+            {/* Search Input */}
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={pickLang(lang, 'بحث...', 'Rechercher...', 'Search...')}
+                className="min-h-[46px] w-full rounded-2xl border border-slate-200 bg-white pr-10 pl-4 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              />
             </div>
-
-
 
             {/* Search Results View */}
             {searchQuery.trim() ? (
               <section>
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                    {lang === 'ar'
-                      ? `نتائج البحث (${filteredDocuments.length})`
-                      : `Résultats (${filteredDocuments.length})`}
+                    {pickLang(
+                      lang,
+                      `نتائج البحث (${filteredDocuments.length})`,
+                      `Résultats (${filteredDocuments.length})`,
+                      `Results (${filteredDocuments.length})`
+                    )}
                   </h2>
                   <button
                     type="button"
                     onClick={() => setSearchQuery('')}
                     className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
                   >
-                    {lang === 'ar' ? 'مسح البحث' : 'Effacer'}
+                    {pickLang(lang, 'مسح البحث', 'Effacer', 'Clear')}
                   </button>
                 </div>
 
                 {filteredDocuments.length === 0 ? (
                   <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
                     <p className="text-sm text-slate-500">
-                      {lang === 'ar'
-                        ? 'لم يتم العثور على أي وثيقة مطابقة.'
-                        : 'Aucun document trouvé.'}
+                      {pickLang(
+                        lang,
+                        'لم يتم العثور على أي وثيقة مطابقة.',
+                        'Aucun document trouvé.',
+                        'No matching documents found.'
+                      )}
                     </p>
                   </div>
                 ) : (
@@ -1634,7 +2025,7 @@ function VaultApp() {
                                 {doc.title}
                               </p>
                               <p className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                                <span>{folder ? (lang === 'ar' ? folder.nameAr : folder.nameFr) : ''}</span>
+                                <span>{folder ? getLocalizedFolderName(folder, lang) : ''}</span>
                                 <span aria-hidden="true">·</span>
                                 <span className="font-mono-nums">{formatBytes(doc.size)}</span>
                                 <span aria-hidden="true">·</span>
@@ -1663,9 +2054,12 @@ function VaultApp() {
                 {pinnedOrExpiringDocs.length > 0 && (
                   <section>
                     <h2 className="mb-3 text-sm font-bold text-slate-800 dark:text-slate-200">
-                      {lang === 'ar'
-                        ? 'وثائق مثبتة أو قريبة الانتهاء'
-                        : 'Documents épinglés ou à renouveler'}
+                      {pickLang(
+                        lang,
+                        'وثائق مثبتة أو قريبة الانتهاء',
+                        'Documents épinglés ou à renouveler',
+                        'Pinned or expiring documents'
+                      )}
                     </h2>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                       {pinnedOrExpiringDocs.slice(0, 6).map((doc) => {
@@ -1694,19 +2088,22 @@ function VaultApp() {
                                   {exp.state === 'expired' ? (
                                     <span className="flex items-center gap-1 font-semibold text-rose-600">
                                       <AlertTriangle className="h-3.5 w-3.5" />
-                                      {lang === 'ar' ? 'منتهية' : 'Expiré'}
+                                      {pickLang(lang, 'منتهية', 'Expiré', 'Expired')}
                                     </span>
                                   ) : exp.state === 'soon' ? (
                                     <span className="flex items-center gap-1 font-semibold text-amber-600">
                                       <AlertTriangle className="h-3.5 w-3.5" />
-                                      {lang === 'ar'
-                                        ? `باقي ${exp.daysLeft} يوم`
-                                        : `Dans ${exp.daysLeft} j`}
+                                      {pickLang(
+                                        lang,
+                                        `باقي ${exp.daysLeft} يوم`,
+                                        `Dans ${exp.daysLeft} j`,
+                                        `${exp.daysLeft} d left`
+                                      )}
                                     </span>
                                   ) : (
                                     <span className="flex items-center gap-1 text-teal-700 dark:text-teal-400">
                                       <Pin className="h-3.5 w-3.5" />
-                                      {folder ? (lang === 'ar' ? folder.nameAr : folder.nameFr) : ''}
+                                      {folder ? getLocalizedFolderName(folder, lang) : ''}
                                     </span>
                                   )}
                                 </div>
@@ -1722,8 +2119,39 @@ function VaultApp() {
                 {/* Folders Grid (Simple & Calm) */}
                 <section id="vault-folders-section">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {/* Empty Folder Slot matching Ameli folder card */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingFolder(null);
+                        setFolderEditorOpen(true);
+                      }}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-dashed border-teal-500/70 bg-white p-3.5 text-start transition-colors hover:border-teal-600 hover:bg-teal-50/50 dark:border-teal-700 dark:bg-slate-900 dark:hover:border-teal-500 dark:hover:bg-teal-950/30"
+                    >
+                      <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-dashed border-teal-400 bg-teal-50/70 text-teal-700 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                          <FolderPlus className="h-6 w-6" strokeWidth={1.9} />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="truncate text-base font-bold text-slate-900 dark:text-white">
+                            {pickLang(lang, 'إضافة ملف', 'Ajouter dossier', 'Add folder')}
+                          </h3>
+                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                            {pickLang(lang, 'ملف فارغ جديد', 'Dossier vide', 'Empty folder')}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        aria-hidden="true"
+                        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-dashed border-teal-400 text-teal-700 dark:border-teal-700 dark:text-teal-400"
+                      >
+                        <Plus className="h-5 w-5" />
+                      </span>
+                    </button>
+
                     {spaceFolders.map((folder) => {
                       const folderDocs = docsByFolder.get(folder.id) ?? [];
+                      const folderLabel = getLocalizedFolderName(folder, lang);
                       return (
                         <div
                           key={folder.id}
@@ -1741,12 +2169,15 @@ function VaultApp() {
                             />
                             <div className="min-w-0">
                               <h3 className="truncate text-base font-bold text-slate-900 dark:text-white">
-                                {lang === 'ar' ? folder.nameAr : folder.nameFr}
+                                {folderLabel}
                               </h3>
                               <p className="font-mono-nums mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                {lang === 'ar'
-                                  ? `${folderDocs.length} ملف`
-                                  : `${folderDocs.length} fichier${folderDocs.length > 1 ? 's' : ''}`}
+                                {pickLang(
+                                  lang,
+                                  `${folderDocs.length} ملف`,
+                                  `${folderDocs.length} fichier${folderDocs.length > 1 ? 's' : ''}`,
+                                  `${folderDocs.length} file${folderDocs.length === 1 ? '' : 's'}`
+                                )}
                               </p>
                             </div>
                           </button>
@@ -1755,11 +2186,12 @@ function VaultApp() {
                             type="button"
                             onClick={() => handleOpenSaveSheet(folder.id)}
                             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-teal-700 transition-colors hover:bg-teal-50 dark:border-slate-700 dark:text-teal-400 dark:hover:bg-teal-950/60"
-                            aria-label={
-                              lang === 'ar'
-                                ? `إضافة إلى ${folder.nameAr}`
-                                : `Ajouter à ${folder.nameFr}`
-                            }
+                            aria-label={pickLang(
+                              lang,
+                              `إضافة إلى ${folderLabel}`,
+                              `Ajouter à ${folderLabel}`,
+                              `Add to ${folderLabel}`
+                            )}
                           >
                             <Plus className="h-5 w-5" />
                           </button>
@@ -1798,10 +2230,11 @@ function VaultApp() {
                 />
                 <div>
                   <h1 className="font-display text-xl font-bold text-slate-900 sm:text-2xl dark:text-white">
-                    {lang === 'ar' ? selectedFolder.nameAr : selectedFolder.nameFr}
+                    {getLocalizedFolderName(selectedFolder, lang)}
                   </h1>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {selectedFolder.description || selectedFolder.nameFr}
+                    {getLocalizedFolderDesc(selectedFolder, lang) ||
+                      getLocalizedFolderName(selectedFolder, lang)}
                   </p>
                 </div>
               </div>
@@ -1815,7 +2248,7 @@ function VaultApp() {
                   }}
                   className="min-h-[44px] rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                 >
-                  {lang === 'ar' ? 'تعديل الملف والروابط' : 'Modifier'}
+                  {pickLang(lang, 'تعديل الملف والروابط', 'Modifier', 'Edit')}
                 </button>
                 <button
                   type="button"
@@ -1823,7 +2256,7 @@ function VaultApp() {
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>{lang === 'ar' ? 'إضافة وثيقة هنا' : 'Ajouter ici'}</span>
+                  <span>{pickLang(lang, 'إضافة وثيقة هنا', 'Ajouter ici', 'Add here')}</span>
                 </button>
               </div>
             </div>
@@ -1833,14 +2266,20 @@ function VaultApp() {
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-                    {lang === 'ar'
-                      ? `تطبيقات ومواقع ${selectedFolder.nameAr}`
-                      : `Portails & Apps ${selectedFolder.nameFr}`}
+                    {pickLang(
+                      lang,
+                      `تطبيقات ومواقع ${getLocalizedFolderName(selectedFolder, lang)}`,
+                      `Portails & Apps ${getLocalizedFolderName(selectedFolder, lang)}`,
+                      `Portals & Apps · ${getLocalizedFolderName(selectedFolder, lang)}`
+                    )}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar'
-                      ? 'عند فتح الرابط وتحميل الشهادة والعودة، سيتم تجهيز الحفظ داخل هذا الملف مباشرة.'
-                      : 'Ouvrez le portail puis revenez ici pour classer automatiquement votre attestation.'}
+                    {pickLang(
+                      lang,
+                      'عند فتح الرابط وتحميل الشهادة والعودة، سيتم تجهيز الحفظ داخل هذا الملف مباشرة.',
+                      'Ouvrez le portail puis revenez ici pour classer automatiquement votre attestation.',
+                      'Open the portal, then return here to save your certificate straight into this folder.'
+                    )}
                   </p>
                 </div>
                 <button
@@ -1851,34 +2290,35 @@ function VaultApp() {
                   }}
                   className="whitespace-nowrap text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
                 >
-                  {lang === 'ar' ? '+ إضافة رابط' : '+ Ajouter lien'}
+                  {pickLang(lang, '+ إضافة رابط', '+ Ajouter lien', '+ Add link')}
                 </button>
               </div>
 
               {selectedFolder.links.length === 0 ? (
                 <p className="text-xs text-slate-500">
-                  {lang === 'ar'
-                    ? 'لا توجد روابط مضافة لهذا الملف بعد.'
-                    : 'Aucun lien configuré pour ce dossier.'}
+                  {pickLang(
+                    lang,
+                    'لا توجد روابط مضافة لهذا الملف بعد.',
+                    'Aucun lien configuré pour ce dossier.',
+                    'No links configured for this folder yet.'
+                  )}
                 </p>
               ) : (
                 <div className="flex flex-wrap gap-2.5">
                   {selectedFolder.links.map((link) => {
+                    const linkLabel = getLocalizedLinkLabel(link, lang);
                     if (!link.url) {
                       return (
                         <button
                           key={link.id}
                           type="button"
                           onClick={() =>
-                            handleOpenSaveSheet(
-                              selectedFolder.id,
-                              lang === 'ar' ? link.labelAr : link.labelFr
-                            )
+                            handleOpenSaveSheet(selectedFolder.id, linkLabel)
                           }
                           className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold text-slate-800 transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                         >
                           <Plus className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                          <span>{lang === 'ar' ? link.labelAr : link.labelFr}</span>
+                          <span>{linkLabel}</span>
                         </button>
                       );
                     }
@@ -1894,7 +2334,7 @@ function VaultApp() {
                           className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/70"
                         >
                           <ExternalLink className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                          <span>{lang === 'ar' ? link.labelAr : link.labelFr}</span>
+                          <span>{linkLabel}</span>
                         </a>
                       );
                     }
@@ -1906,7 +2346,7 @@ function VaultApp() {
                         className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-teal-200 bg-teal-50/70 px-4 py-2 text-xs font-semibold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-900/70"
                       >
                         <ExternalLink className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                        <span>{lang === 'ar' ? link.labelAr : link.labelFr}</span>
+                        <span>{linkLabel}</span>
                       </button>
                     );
                   })}
@@ -1917,23 +2357,32 @@ function VaultApp() {
             {/* Documents inside this folder */}
             <section>
               <h2 className="mb-3 text-sm font-bold text-slate-800 dark:text-slate-200">
-                {lang === 'ar'
-                  ? `الوثائق المحفوظة (${(docsByFolder.get(selectedFolder.id) ?? []).length})`
-                  : `Documents enregistrés (${(docsByFolder.get(selectedFolder.id) ?? []).length})`}
+                {pickLang(
+                  lang,
+                  `الوثائق المحفوظة (${(docsByFolder.get(selectedFolder.id) ?? []).length})`,
+                  `Documents enregistrés (${(docsByFolder.get(selectedFolder.id) ?? []).length})`,
+                  `Saved documents (${(docsByFolder.get(selectedFolder.id) ?? []).length})`
+                )}
               </h2>
 
               {(docsByFolder.get(selectedFolder.id) ?? []).length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center dark:border-slate-700 dark:bg-slate-900">
                   <FileText className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
                   <p className="mt-3 text-sm font-semibold text-slate-700 dark:text-slate-200">
-                    {lang === 'ar'
-                      ? `ملف ${selectedFolder.nameAr} فارغ حالياً`
-                      : `Le dossier ${selectedFolder.nameFr} est vide`}
+                    {pickLang(
+                      lang,
+                      `ملف ${getLocalizedFolderName(selectedFolder, lang)} فارغ حالياً`,
+                      `Le dossier ${getLocalizedFolderName(selectedFolder, lang)} est vide`,
+                      `${getLocalizedFolderName(selectedFolder, lang)} is currently empty`
+                    )}
                   </p>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar'
-                      ? 'ارفع ملف PDF أو التقط صورة لوثيقة ليتم حفظها في ذاكرة الهاتف.'
-                      : 'Importez un PDF ou prenez une photo pour la conserver sur l’appareil.'}
+                    {pickLang(
+                      lang,
+                      'ارفع ملف PDF أو التقط صورة لوثيقة ليتم حفظها في ذاكرة الهاتف.',
+                      'Importez un PDF ou prenez une photo pour la conserver sur l’appareil.',
+                      'Upload a PDF or capture a document photo to keep it on your device.'
+                    )}
                   </p>
                   <button
                     type="button"
@@ -1941,7 +2390,9 @@ function VaultApp() {
                     className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-5 text-xs font-semibold text-white hover:bg-teal-800"
                   >
                     <Plus className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'حفظ أول شهادة' : 'Enregistrer un document'}</span>
+                    <span>
+                      {pickLang(lang, 'حفظ أول شهادة', 'Enregistrer un document', 'Save first document')}
+                    </span>
                   </button>
                 </div>
               ) : (
@@ -1984,7 +2435,7 @@ function VaultApp() {
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-semibold text-rose-600">
-                                    {lang === 'ar' ? 'منتهية الصلاحية' : 'Expiré'}
+                                    {pickLang(lang, 'منتهية الصلاحية', 'Expiré', 'Expired')}
                                   </span>
                                 </>
                               )}
@@ -1992,9 +2443,12 @@ function VaultApp() {
                                 <>
                                   <span aria-hidden="true">·</span>
                                   <span className="font-semibold text-amber-600">
-                                    {lang === 'ar'
-                                      ? `تنتهي خلال ${exp.daysLeft} يوم`
-                                      : `Expire dans ${exp.daysLeft} j`}
+                                    {pickLang(
+                                      lang,
+                                      `تنتهي خلال ${exp.daysLeft} يوم`,
+                                      `Expire dans ${exp.daysLeft} j`,
+                                      `Expires in ${exp.daysLeft} d`
+                                    )}
                                   </span>
                                 </>
                               )}
@@ -2022,14 +2476,20 @@ function VaultApp() {
             <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end dark:border-slate-800">
               <div>
                 <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                  {lang === 'ar'
-                    ? 'دليل التطبيقات والخدمات المرتبطة'
-                    : 'Lanceur d’applications & portails'}
+                  {pickLang(
+                    lang,
+                    'دليل التطبيقات والخدمات المرتبطة',
+                    'Lanceur d’applications & portails',
+                    'Connected apps & portals'
+                  )}
                 </h1>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  {lang === 'ar'
-                    ? 'افتح حسابك في أي إدارة أو بنك، وعند عودتك بشهادة ستُحفظ مباشرة في ملفها المخصص.'
-                    : 'Ouvrez votre banque ou administration : à votre retour, le certificat est orienté vers son dossier.'}
+                  {pickLang(
+                    lang,
+                    'افتح حسابك في أي إدارة أو بنك، وعند عودتك بشهادة ستُحفظ مباشرة في ملفها المخصص.',
+                    'Ouvrez votre banque ou administration : à votre retour, le certificat est orienté vers son dossier.',
+                    'Open your bank or agency portal: when you return, your document goes right into its folder.'
+                  )}
                 </p>
               </div>
               <button
@@ -2047,128 +2507,129 @@ function VaultApp() {
                 <Building2 className="h-4 w-4" />
                 <span>
                   {activeSpace === 'pro'
-                    ? lang === 'ar'
-                      ? 'إضافة بوابة أو ملف عمل'
-                      : 'Ajouter un portail Pro'
-                    : lang === 'ar'
-                      ? 'تغيير البنك والشركات'
-                      : 'Changer mes organismes'}
+                    ? pickLang(lang, 'إضافة بوابة أو ملف عمل', 'Ajouter un portail Pro', 'Add a Pro portal')
+                    : pickLang(lang, 'تغيير البنك والشركات', 'Changer mes organismes', 'Change my providers')}
                 </span>
               </button>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {spaceFolders.map((folder) => (
-                <div
-                  key={folder.id}
-                  className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <FolderIconBadge icon={folder.icon} color={folder.color} size="md" />
-                      <div>
-                        <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                          {lang === 'ar' ? folder.nameAr : folder.nameFr}
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {lang === 'ar'
-                            ? `الحفظ التلقائي في ملف ${folder.nameAr}`
-                            : `Classement auto : ${folder.nameFr}`}
-                        </p>
+              {spaceFolders.map((folder) => {
+                const folderName = getLocalizedFolderName(folder, lang);
+                return (
+                  <div
+                    key={folder.id}
+                    className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <FolderIconBadge icon={folder.icon} color={folder.color} size="md" />
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                            {folderName}
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {pickLang(
+                              lang,
+                              `الحفظ التلقائي في ملف ${folderName}`,
+                              `Classement auto : ${folderName}`,
+                              `Auto-route: ${folderName}`
+                            )}
+                          </p>
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingFolder(folder);
+                          setFolderEditorOpen(true);
+                        }}
+                        className="min-h-[38px] rounded-xl px-3 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/50"
+                      >
+                        {pickLang(lang, 'تعديل', 'Éditer', 'Edit')}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingFolder(folder);
-                        setFolderEditorOpen(true);
-                      }}
-                      className="min-h-[38px] rounded-xl px-3 text-xs font-semibold text-teal-700 hover:bg-teal-50 dark:text-teal-400 dark:hover:bg-teal-950/50"
-                    >
-                      {lang === 'ar' ? 'تعديل' : 'Éditer'}
-                    </button>
-                  </div>
 
-                  <div className="mt-4 space-y-2">
-                    {folder.links.length === 0 ? (
-                      <p className="text-xs text-slate-400">
-                        {lang === 'ar' ? 'لا توجد روابط بعد' : 'Aucun lien'}
-                      </p>
-                    ) : (
-                      folder.links.map((link) => {
-                        if (!link.url) {
+                    <div className="mt-4 space-y-2">
+                      {folder.links.length === 0 ? (
+                        <p className="text-xs text-slate-400">
+                          {pickLang(lang, 'لا توجد روابط بعد', 'Aucun lien', 'No links yet')}
+                        </p>
+                      ) : (
+                        folder.links.map((link) => {
+                          const linkLabel = getLocalizedLinkLabel(link, lang);
+                          if (!link.url) {
+                            return (
+                              <button
+                                key={link.id}
+                                type="button"
+                                onClick={() => handleOpenSaveSheet(folder.id, linkLabel)}
+                                className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-teal-500"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                    {linkLabel}
+                                  </p>
+                                  <p className="truncate text-xs text-slate-500">
+                                    {pickLang(
+                                      lang,
+                                      'اضغط لحفظ وثيقة أو شهادة لهذا الحساب',
+                                      'Enregistrer un document pour ce compte',
+                                      'Save a document for this account'
+                                    )}
+                                  </p>
+                                </div>
+                                <Plus className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                              </button>
+                            );
+                          }
+                          const direct = getDirectLinkProps(folder, link);
+                          if (direct) {
+                            return (
+                              <a
+                                key={link.id}
+                                href={direct.href}
+                                target={direct.target}
+                                rel={direct.rel}
+                                onClick={direct.onClick}
+                                className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-teal-500"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                                    {linkLabel}
+                                  </p>
+                                  <p className="font-mono-nums truncate text-xs text-slate-500">
+                                    {link.url.replace(/^https?:\/\//, '')}
+                                  </p>
+                                </div>
+                                <ExternalLink className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
+                              </a>
+                            );
+                          }
                           return (
                             <button
                               key={link.id}
                               type="button"
-                              onClick={() =>
-                                handleOpenSaveSheet(
-                                  folder.id,
-                                  lang === 'ar' ? link.labelAr : link.labelFr
-                                )
-                              }
+                              onClick={() => handleOpenExternalApp(folder, link)}
                               className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-teal-500"
                             >
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                  {lang === 'ar' ? link.labelAr : link.labelFr}
-                                </p>
-                                <p className="truncate text-xs text-slate-500">
-                                  {lang === 'ar'
-                                    ? 'اضغط لحفظ وثيقة أو شهادة لهذا الحساب'
-                                    : 'Enregistrer un document pour ce compte'}
-                                </p>
-                              </div>
-                              <Plus className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                            </button>
-                          );
-                        }
-                        const direct = getDirectLinkProps(folder, link);
-                        if (direct) {
-                          return (
-                            <a
-                              key={link.id}
-                              href={direct.href}
-                              target={direct.target}
-                              rel={direct.rel}
-                              onClick={direct.onClick}
-                              className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-teal-500"
-                            >
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                  {lang === 'ar' ? link.labelAr : link.labelFr}
+                                  {linkLabel}
                                 </p>
                                 <p className="font-mono-nums truncate text-xs text-slate-500">
                                   {link.url.replace(/^https?:\/\//, '')}
                                 </p>
                               </div>
                               <ExternalLink className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                            </a>
+                            </button>
                           );
-                        }
-                        return (
-                          <button
-                            key={link.id}
-                            type="button"
-                            onClick={() => handleOpenExternalApp(folder, link)}
-                            className="flex min-h-[48px] w-full items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50 px-3.5 py-2 text-right transition-colors hover:border-teal-600 hover:bg-teal-50/40 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-teal-500"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
-                                {lang === 'ar' ? link.labelAr : link.labelFr}
-                              </p>
-                              <p className="font-mono-nums truncate text-xs text-slate-500">
-                                {link.url.replace(/^https?:\/\//, '')}
-                              </p>
-                            </div>
-                            <ExternalLink className="h-4 w-4 shrink-0 text-teal-700 dark:text-teal-400" />
-                          </button>
-                        );
-                      })
-                    )}
+                        })
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -2178,20 +2639,31 @@ function VaultApp() {
           <div className="mx-auto max-w-3xl space-y-6">
             <div className="border-b border-slate-200/80 pb-5 dark:border-slate-800">
               <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-                {lang === 'ar'
-                  ? 'نظام الحماية والذاكرة الثابتة'
-                  : 'Système de protection & Mémoire persistante'}
+                {pickLang(
+                  lang,
+                  'نظام الحماية والذاكرة الثابتة',
+                  'Système de protection & Mémoire persistante',
+                  'Protection System & Persistent Storage'
+                )}
               </h1>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                {lang === 'ar'
-                  ? 'جميع وثائق البارتيكلي والبروفيسيونال مخزنة محلياً داخل جهازك مع تشفير وكود بار شخصي.'
-                  : 'Vos documents Particulier et Pro restent stockés localement avec chiffrement et code-barres.'}
+                {pickLang(
+                  lang,
+                  'جميع وثائق البارتيكلي والبروفيسيونال مخزنة محلياً داخل جهازك مع تشفير وكود بار شخصي.',
+                  'Vos documents Particulier et Pro restent stockés localement avec chiffrement et code-barres.',
+                  'Your Personal and Pro documents stay stored locally with encryption and personal pass.'
+                )}
               </p>
             </div>
 
             {/* Account Profile Card (Photo, Phone, Email, Country, Address) */}
             <AccountProfileSection
               profile={settings.accountProfile}
+              settings={settings}
+              onUpdateSettings={async (next) => {
+                setSettings(next);
+                await saveSettings(next);
+              }}
               storageMode={settings.storageMode ?? 'phone'}
               onChangeStorageMode={handleChangeStorageMode}
               lang={lang}
@@ -2221,14 +2693,20 @@ function VaultApp() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    {lang === 'ar'
-                      ? 'خانات اختيار مكان الذاكرة'
-                      : 'Choix de l’emplacement de mémoire'}
+                    {pickLang(
+                      lang,
+                      'خانات اختيار مكان الذاكرة',
+                      'Choix de l’emplacement de mémoire',
+                      'Storage location preference'
+                    )}
                   </h2>
                   <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar'
-                      ? 'حدد أين تُحفظ وثائقك افتراضياً: في الهاتف، سحابية، أو في الهاتف والسحابة معاً.'
-                      : 'Choisissez où enregistrer vos documents par défaut : téléphone, cloud ou les deux.'}
+                    {pickLang(
+                      lang,
+                      'حدد أين تُحفظ وثائقك افتراضياً: في الهاتف، سحابية، أو في الهاتف والسحابة معاً.',
+                      'Choisissez où enregistrer vos documents par défaut : téléphone, cloud ou les deux.',
+                      'Choose where to save documents by default: phone, cloud, or both.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -2241,8 +2719,10 @@ function VaultApp() {
                       icon: Smartphone,
                       titleAr: 'في الهاتف',
                       titleFr: 'Dans le téléphone',
+                      titleEn: 'On device',
                       descAr: 'حفظ 100% محلي في الهاتف و Mes Documents بدون نت',
                       descFr: '100 % local sur l’appareil & Mes Documents sans internet',
+                      descEn: '100% local on phone & Mes Documents offline',
                       count: storageCounts.phone,
                     },
                     {
@@ -2250,8 +2730,10 @@ function VaultApp() {
                       icon: Cloud,
                       titleAr: 'سحابية',
                       titleFr: 'Stockage Cloud',
+                      titleEn: 'Cloud storage',
                       descAr: 'تجهيز وإرسال مشفّر إلى سحابتك (Google Drive / iCloud / OneDrive)',
                       descFr: 'Prépare l’envoi chiffré vers Google Drive / iCloud / OneDrive',
+                      descEn: 'Encrypted sync to Google Drive / iCloud / OneDrive',
                       count: storageCounts.cloud,
                     },
                     {
@@ -2259,8 +2741,10 @@ function VaultApp() {
                       icon: Layers,
                       titleAr: 'الهاتف + السحابة معاً',
                       titleFr: 'Téléphone + Cloud',
+                      titleEn: 'Phone + Cloud',
                       descAr: 'نسخة دائمة في الهاتف + نسخة للسحابة للحماية من الضياع',
                       descFr: 'Copie locale permanente + sauvegarde vers votre Cloud',
+                      descEn: 'Permanent phone copy + cloud backup',
                       count: storageCounts.both,
                     },
                   ] as const
@@ -2290,17 +2774,16 @@ function VaultApp() {
                           <Icon className="h-4 w-4" />
                         </div>
                         <span className="font-mono-nums text-xs font-bold text-slate-600 dark:text-slate-300">
-                          {item.count}{' '}
-                          {lang === 'ar' ? 'وثيقة' : 'doc'}
+                          {item.count} {pickLang(lang, 'وثيقة', 'doc', 'doc')}
                         </span>
                       </div>
 
                       <div className="mt-3">
                         <p className="text-sm font-bold text-slate-900 dark:text-white">
-                          {lang === 'ar' ? item.titleAr : item.titleFr}
+                          {pickLang(lang, item.titleAr, item.titleFr, item.titleEn)}
                         </p>
                         <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                          {lang === 'ar' ? item.descAr : item.descFr}
+                          {pickLang(lang, item.descAr, item.descFr, item.descEn)}
                         </p>
                       </div>
                     </button>
@@ -2318,17 +2801,32 @@ function VaultApp() {
                   </div>
                   <div>
                     <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      {lang === 'ar' ? 'حالة الذاكرة الثابتة في الهاتف' : 'Stockage persistant'}
+                      {pickLang(
+                        lang,
+                        'حالة الذاكرة الثابتة في الهاتف',
+                        'Stockage persistant',
+                        'Persistent device storage'
+                      )}
                     </h2>
                     <div className="mt-0.5 flex items-center gap-2 text-xs">
                       {storageStats.isPersisted ? (
                         <span className="flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {lang === 'ar' ? 'ذاكرة ثابتة محمية مفعّلة' : 'Mémoire persistante active'}
+                          {pickLang(
+                            lang,
+                            'ذاكرة ثابتة محمية مفعّلة',
+                            'Mémoire persistante active',
+                            'Persistent memory active'
+                          )}
                         </span>
                       ) : (
                         <span className="text-slate-500 dark:text-slate-400">
-                          {lang === 'ar' ? 'تخزين محلي على الجهاز' : 'Stockage local sur l’appareil'}
+                          {pickLang(
+                            lang,
+                            'تخزين محلي على الجهاز',
+                            'Stockage local sur l’appareil',
+                            'Local device storage'
+                          )}
                         </span>
                       )}
                     </div>
@@ -2339,7 +2837,7 @@ function VaultApp() {
               <div className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 sm:grid-cols-3 dark:border-slate-800">
                 <div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar' ? 'الوثائق المحفوظة' : 'Documents'}
+                    {pickLang(lang, 'الوثائق المحفوظة', 'Documents', 'Documents')}
                   </p>
                   <p className="font-mono-nums mt-1 text-xl font-bold text-slate-900 dark:text-white">
                     {documents.length}
@@ -2347,7 +2845,7 @@ function VaultApp() {
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar' ? 'المساحة المستخدمة' : 'Espace utilisé'}
+                    {pickLang(lang, 'المساحة المستخدمة', 'Espace utilisé', 'Used space')}
                   </p>
                   <p className="font-mono-nums mt-1 text-xl font-bold text-slate-900 dark:text-white">
                     {formatBytes(storageStats.usedBytes)}
@@ -2355,7 +2853,7 @@ function VaultApp() {
                 </div>
                 <div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar' ? 'السعة المتاحة' : 'Quota disponible'}
+                    {pickLang(lang, 'السعة المتاحة', 'Quota disponible', 'Available quota')}
                   </p>
                   <p className="font-mono-nums mt-1 text-xl font-bold text-slate-900 dark:text-white">
                     {storageStats.quotaBytes > 0 ? formatBytes(storageStats.quotaBytes) : '—'}
@@ -2367,7 +2865,7 @@ function VaultApp() {
                 <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
                   <span className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
                     <User className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                    {lang === 'ar' ? 'جهة البارتيكلي' : 'Espace Particulier'}
+                    {pickLang(lang, 'جهة البارتيكلي', 'Espace Particulier', 'Personal space')}
                   </span>
                   <span className="font-mono-nums text-xs font-bold text-slate-900 dark:text-white">
                     {spaceStats.personal.count} · {formatBytes(spaceStats.personal.bytes)}
@@ -2376,7 +2874,7 @@ function VaultApp() {
                 <div className="flex items-center justify-between rounded-xl bg-amber-50/70 px-3.5 py-2.5 dark:bg-amber-950/30">
                   <span className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
                     <Store className="h-4 w-4 text-amber-700 dark:text-amber-400" />
-                    {lang === 'ar' ? 'جهة البروفيسيونال' : 'Espace Professionnel'}
+                    {pickLang(lang, 'جهة البروفيسيونال', 'Espace Professionnel', 'Pro space')}
                   </span>
                   <span className="font-mono-nums text-xs font-bold text-amber-950 dark:text-amber-100">
                     {spaceStats.pro.count} · {formatBytes(spaceStats.pro.bytes)}
@@ -2394,14 +2892,20 @@ function VaultApp() {
                   </div>
                   <div>
                     <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                      {lang === 'ar'
-                        ? 'التخزين السحابي والمزامنة (Cloud Sync)'
-                        : 'Synchronisation Cloud (Firebase)'}
+                      {pickLang(
+                        lang,
+                        'التخزين السحابي والمزامنة (Cloud Sync)',
+                        'Synchronisation Cloud (Firebase)',
+                        'Cloud Storage & Sync (Firebase)'
+                      )}
                     </h2>
                     <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                      {lang === 'ar'
-                        ? 'مزامنة مشفّرة لملفاتك ووثائقك عبر خوادم Google Cloud للوصول إليها من أي جهاز آخر.'
-                        : 'Synchronisation chiffrée de vos dossiers et documents via Google Cloud.'}
+                      {pickLang(
+                        lang,
+                        'مزامنة مشفّرة لملفاتك ووثائقك عبر خوادم Google Cloud للوصول إليها من أي جهاز آخر.',
+                        'Synchronisation chiffrée de vos dossiers et documents via Google Cloud.',
+                        'Encrypted sync for your folders and documents via Google Cloud.'
+                      )}
                     </p>
                   </div>
                 </div>
@@ -2413,7 +2917,7 @@ function VaultApp() {
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 px-3.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:text-rose-400"
                   >
                     <LogOut className="h-3.5 w-3.5" />
-                    <span>{lang === 'ar' ? 'تسجيل الخروج' : 'Déconnexion'}</span>
+                    <span>{pickLang(lang, 'تسجيل الخروج', 'Déconnexion', 'Sign out')}</span>
                   </button>
                 ) : (
                   <button
@@ -2422,7 +2926,9 @@ function VaultApp() {
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800"
                   >
                     <LogIn className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'تسجيل الدخول بـ Google' : 'Connexion Google'}</span>
+                    <span>
+                      {pickLang(lang, 'تسجيل الدخول بـ Google', 'Connexion Google', 'Sign in with Google')}
+                    </span>
                   </button>
                 )}
               </div>
@@ -2430,7 +2936,7 @@ function VaultApp() {
               <div className="mt-4 grid grid-cols-1 gap-2.5 border-t border-slate-100 pt-4 sm:grid-cols-2 dark:border-slate-800">
                 <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {lang === 'ar' ? 'حالة الاتصال بالسحابة' : 'État de connexion Cloud'}
+                    {pickLang(lang, 'حالة الاتصال بالسحابة', 'État de connexion Cloud', 'Cloud status')}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900 dark:text-white">
                     {firebaseUser ? (
@@ -2440,9 +2946,12 @@ function VaultApp() {
                       </span>
                     ) : (
                       <span className="text-amber-700 dark:text-amber-400">
-                        {lang === 'ar'
-                          ? 'غير متصل (اضغط زر تسجيل الدخول أعلاه)'
-                          : 'Non connecté'}
+                        {pickLang(
+                          lang,
+                          'غير متصل (اضغط زر تسجيل الدخول أعلاه)',
+                          'Non connecté',
+                          'Disconnected'
+                        )}
                       </span>
                     )}
                   </p>
@@ -2450,11 +2959,11 @@ function VaultApp() {
 
                 <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 dark:bg-slate-800/60">
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {lang === 'ar' ? 'الوثائق المؤهلة للسحابة' : 'Documents Cloud'}
+                    {pickLang(lang, 'الوثائق المؤهلة للسحابة', 'Documents Cloud', 'Cloud documents')}
                   </p>
                   <p className="font-mono-nums mt-0.5 text-xs font-bold text-slate-900 dark:text-white">
                     {storageCounts.cloud + storageCounts.both}{' '}
-                    {lang === 'ar' ? 'وثيقة محددة للسحابة' : 'documents marqués'}
+                    {pickLang(lang, 'وثيقة محددة للسحابة', 'documents marqués', 'marked documents')}
                   </p>
                 </div>
               </div>
@@ -2469,12 +2978,13 @@ function VaultApp() {
                   <CloudUpload className="h-4 w-4" />
                   <span>
                     {isSyncingCloud
-                      ? lang === 'ar'
-                        ? 'جاري المزامنة...'
-                        : 'Synchronisation...'
-                      : lang === 'ar'
-                        ? 'مزامنة جميع الوثائق مع السحابة الآن'
-                        : 'Synchroniser tout avec le Cloud'}
+                      ? pickLang(lang, 'جاري المزامنة...', 'Synchronisation...', 'Syncing...')
+                      : pickLang(
+                          lang,
+                          'مزامنة جميع الوثائق مع السحابة الآن',
+                          'Synchroniser tout avec le Cloud',
+                          'Sync all documents now'
+                        )}
                   </span>
                 </button>
 
@@ -2486,11 +2996,66 @@ function VaultApp() {
                 >
                   <Download className="h-4 w-4" />
                   <span>
-                    {lang === 'ar'
-                      ? 'استيراد الوثائق من السحابة'
-                      : 'Importer depuis le Cloud'}
+                    {pickLang(
+                      lang,
+                      'استيراد الوثائق من السحابة',
+                      'Importer depuis le Cloud',
+                      'Import from Cloud'
+                    )}
                   </span>
                 </button>
+              </div>
+            </section>
+
+            {/* Unified Smart Guard (Portable across apps) */}
+            <section className="rounded-2xl border border-teal-200/80 bg-white p-5 dark:border-teal-900/60 dark:bg-slate-900">
+              <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                    <ShieldCheck className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                      {pickLang(
+                        lang,
+                        'الحارس الذكي الموحد (Smart Guard)',
+                        'Smart Guard Unifié',
+                        'Unified Smart Guard'
+                      )}
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {pickLang(
+                        lang,
+                        'نفس بوابة الحماية الموحدة (@1234#، القفل التلقائي، البصمة، GPS).',
+                        'Même protection unifiée (@1234#, délai auto, biométrie, GPS).',
+                        'Unified security shield (@1234#, auto lock, biometrics, GPS).'
+                      )}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(new CustomEvent(OPEN_SMART_GUARD_SETTINGS_EVENT))
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>{pickLang(lang, 'إعدادات الحارس', 'Configurer', 'Configure')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(new CustomEvent(LOCK_SMART_GUARD_NOW_EVENT))
+                    }
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                  >
+                    <Lock className="h-4 w-4" />
+                    <span>{pickLang(lang, 'قفل الآن', 'Verrouiller', 'Lock now')}</span>
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -2502,16 +3067,27 @@ function VaultApp() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    {lang === 'ar' ? 'قفل الخزنة برمز سري (PIN)' : 'Verrouillage par code PIN'}
+                    {pickLang(
+                      lang,
+                      'قفل الخزنة برمز سري (PIN)',
+                      'Verrouillage par code PIN',
+                      'Vault PIN lock'
+                    )}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     {settings.pinHash
-                      ? lang === 'ar'
-                        ? 'القفل مفعّل عند فتح التطبيق.'
-                        : 'Le code PIN est activé.'
-                      : lang === 'ar'
-                        ? 'أضف رمزاً من 4 أرقام لحماية وثائقك.'
-                        : 'Ajoutez un code à 4 chiffres pour protéger vos documents.'}
+                      ? pickLang(
+                          lang,
+                          'القفل مفعّل عند فتح التطبيق.',
+                          'Le code PIN est activé.',
+                          'PIN lock is active.'
+                        )
+                      : pickLang(
+                          lang,
+                          'أضف رمزاً من 4 أرقام لحماية وثائقك.',
+                          'Ajoutez un code à 4 chiffres pour protéger vos documents.',
+                          'Add a 4-digit PIN code to protect your documents.'
+                        )}
                   </p>
                 </div>
               </div>
@@ -2523,7 +3099,12 @@ function VaultApp() {
                   maxLength={4}
                   value={newPin}
                   onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                  placeholder={lang === 'ar' ? 'أدخل 4 أرقام (مثال: 1234)' : '4 chiffres'}
+                  placeholder={pickLang(
+                    lang,
+                    'أدخل 4 أرقام (مثال: 1234)',
+                    '4 chiffres',
+                    '4 digits'
+                  )}
                   className="font-mono-nums min-h-[44px] w-48 rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
                 <button
@@ -2531,12 +3112,8 @@ function VaultApp() {
                   className="min-h-[44px] rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800"
                 >
                   {settings.pinHash
-                    ? lang === 'ar'
-                      ? 'تغيير الرمز'
-                      : 'Modifier PIN'
-                    : lang === 'ar'
-                      ? 'تفعيل القفل'
-                      : 'Activer PIN'}
+                    ? pickLang(lang, 'تغيير الرمز', 'Modifier PIN', 'Change PIN')
+                    : pickLang(lang, 'تفعيل القفل', 'Activer PIN', 'Enable PIN')}
                 </button>
                 {settings.pinHash && (
                   <button
@@ -2544,7 +3121,7 @@ function VaultApp() {
                     onClick={handleRemovePin}
                     className="min-h-[44px] rounded-xl border border-rose-200 px-4 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:hover:bg-rose-950/40"
                   >
-                    {lang === 'ar' ? 'إلغاء القفل' : 'Désactiver'}
+                    {pickLang(lang, 'إلغاء القفل', 'Désactiver', 'Disable')}
                   </button>
                 )}
               </form>
@@ -2553,12 +3130,20 @@ function VaultApp() {
             {/* Backup & Restore */}
             <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'النسخ الاحتياطي ونقل الهاتف' : 'Sauvegarde & Restauration'}
+                {pickLang(
+                  lang,
+                  'النسخ الاحتياطي ونقل الهاتف',
+                  'Sauvegarde & Restauration',
+                  'Backup & Restore'
+                )}
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {lang === 'ar'
-                  ? 'احفظ نسخة كاملة من جميع ملفاتك ووثائقك في ملف واحد لنقله إلى هاتف جديد عند الحاجة.'
-                  : 'Exportez tous vos dossiers et documents dans un fichier unique.'}
+                {pickLang(
+                  lang,
+                  'احفظ نسخة كاملة من جميع ملفاتك ووثائقك في ملف واحد لنقله إلى هاتف جديد عند الحاجة.',
+                  'Exportez tous vos dossiers et documents dans un fichier unique.',
+                  'Export all your folders and documents into a single backup file.'
+                )}
               </p>
 
               <input
@@ -2577,7 +3162,12 @@ function VaultApp() {
                 >
                   <Download className="h-4 w-4" />
                   <span>
-                    {lang === 'ar' ? 'تصدير نسخة احتياطية' : 'Exporter une sauvegarde'}
+                    {pickLang(
+                      lang,
+                      'تصدير نسخة احتياطية',
+                      'Exporter une sauvegarde',
+                      'Export backup'
+                    )}
                   </span>
                 </button>
                 <button
@@ -2586,12 +3176,12 @@ function VaultApp() {
                   className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Upload className="h-4 w-4" />
-                  <span>{lang === 'ar' ? 'استعادة من ملف' : 'Importer une sauvegarde'}</span>
+                  <span>
+                    {pickLang(lang, 'استعادة من ملف', 'Importer une sauvegarde', 'Import backup')}
+                  </span>
                 </button>
               </div>
             </section>
-
-
 
             {/* Pro Security & Zero-Knowledge Encrypted Cloud Archive */}
             <ProSecuritySection
@@ -2621,14 +3211,20 @@ function VaultApp() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    {lang === 'ar'
-                      ? 'البنوك والشركات المرتبطة'
-                      : 'Banques & organismes choisis'}
+                    {pickLang(
+                      lang,
+                      'البنوك والشركات المرتبطة',
+                      'Banques & organismes choisis',
+                      'Connected banks & providers'
+                    )}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar'
-                      ? 'غيّر في أي وقت البنك أو لاميتيل أو شركة الكهرباء والإنترنت الظاهرة في تطبيقك.'
-                      : 'Modifiez à tout moment votre banque, mutuelle, énergie ou opérateur.'}
+                    {pickLang(
+                      lang,
+                      'غيّر في أي وقت البنك أو لاميتيل أو شركة الكهرباء والإنترنت الظاهرة في تطبيقك.',
+                      'Modifiez à tout moment votre banque, mutuelle, énergie ou opérateur.',
+                      'Update your bank, health insurance, utility or telecom providers anytime.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -2637,7 +3233,12 @@ function VaultApp() {
                 onClick={() => setProviderPickerOpen(true)}
                 className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border border-slate-200 bg-slate-50 px-4 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
-                {lang === 'ar' ? 'تغيير الشركة / الاختيارات' : 'Changer mes organismes'}
+                {pickLang(
+                  lang,
+                  'تغيير الشركة / الاختيارات',
+                  'Changer mes organismes',
+                  'Change my providers'
+                )}
               </button>
             </section>
 
@@ -2649,14 +3250,20 @@ function VaultApp() {
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                    {lang === 'ar'
-                      ? 'طريقة فتح التطبيقات والروابط'
-                      : 'Ouverture des applications & liens'}
+                    {pickLang(
+                      lang,
+                      'طريقة فتح التطبيقات والروابط',
+                      'Ouverture des applications & liens',
+                      'App & link opening behavior'
+                    )}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {lang === 'ar'
-                      ? 'اختر هل تفضل فتح التطبيق المثبت على الهاتف أم الموقع أم السؤال في كل مرة.'
-                      : 'Choisissez entre ouvrir l’app installée, le site web, ou demander à chaque fois.'}
+                    {pickLang(
+                      lang,
+                      'اختر هل تفضل فتح التطبيق المثبت على الهاتف أم الموقع أم السؤال في كل مرة.',
+                      'Choisissez entre ouvrir l’app installée, le site web, ou demander à chaque fois.',
+                      'Choose whether to open the installed app, website, or ask every time.'
+                    )}
                   </p>
                 </div>
               </div>
@@ -2668,16 +3275,19 @@ function VaultApp() {
                       key: 'ask',
                       labelAr: 'السؤال في كل مرة',
                       labelFr: 'Demander à chaque fois',
+                      labelEn: 'Ask every time',
                     },
                     {
                       key: 'app',
                       labelAr: 'فتح التطبيق مباشرة',
                       labelFr: 'Ouvrir l’app directement',
+                      labelEn: 'Open app directly',
                     },
                     {
                       key: 'web',
                       labelAr: 'فتح الرابط في المتصفح',
                       labelFr: 'Ouvrir le lien web',
+                      labelEn: 'Open in browser',
                     },
                   ] as const
                 ).map((opt) => {
@@ -2693,7 +3303,7 @@ function VaultApp() {
                           : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                       }`}
                     >
-                      {lang === 'ar' ? opt.labelAr : opt.labelFr}
+                      {pickLang(lang, opt.labelAr, opt.labelFr, opt.labelEn)}
                     </button>
                   );
                 })}
@@ -2709,34 +3319,26 @@ function VaultApp() {
               >
                 <span className="flex items-center gap-2.5">
                   {settings.darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                  {lang === 'ar'
-                    ? settings.darkMode
-                      ? 'التبديل للوضع النهاري'
-                      : 'التبديل للوضع الليلي'
-                    : settings.darkMode
-                      ? 'Mode clair'
-                      : 'Mode sombre'}
+                  {settings.darkMode
+                    ? pickLang(lang, 'التبديل للوضع النهاري', 'Mode clair', 'Switch to light mode')
+                    : pickLang(lang, 'التبديل للوضع الليلي', 'Mode sombre', 'Switch to dark mode')}
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleToggleLanguage}
-                className="flex min-h-[56px] items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Languages className="h-4 w-4" />
-                  {lang === 'ar' ? 'اللغة: العربية (تبديل للفرنسية)' : 'Langue : Français (Passer en Arabe)'}
-                </span>
-              </button>
+              <div className="flex min-h-[56px] items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-2 dark:border-slate-800 dark:bg-slate-900">
+                <LanguageDualSelector
+                  lang={lang}
+                  onSelectLanguage={(nextLang) => void handleSelectLanguage(nextLang)}
+                />
+              </div>
             </section>
           </div>
         )}
       </main>
 
-      {/* Mobile Bottom Tab Bar (Thumb Zone, compact height) */}
+      {/* Mobile Bottom Tab Bar: Mes Documents / Mes Photos / Mes Vidéos / Mes Audios / Réglages */}
       <nav className="pb-safe fixed right-0 bottom-0 left-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="grid h-[60px] grid-cols-4 items-center">
+        <div className="grid h-[62px] grid-cols-5 items-center">
           <button
             type="button"
             onClick={() => {
@@ -2745,46 +3347,72 @@ function VaultApp() {
               setVaultSection('folders');
               setSelectedFolderId(null);
             }}
-            className={`flex h-full flex-col items-center justify-center gap-1 ${
-              activeTab === 'vault' && vaultSection === 'folders'
-                ? 'font-semibold text-teal-700 dark:text-teal-400'
+            className={`flex h-full flex-col items-center justify-center gap-1 px-1 ${
+              activeTab === 'vault' && vaultWindow === 'documents'
+                ? 'font-bold text-teal-700 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <FolderOpen className="h-5 w-5" />
-            <span className="text-[11px]">{lang === 'ar' ? 'ملفاتي' : 'Dossiers'}</span>
+            <FolderOpen className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate text-[10px]">
+              {pickLang(lang, 'وثائقي', 'Mes Docs', 'My Docs')}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setActiveTab('vault');
-              setVaultWindow('documents');
-              setVaultSection('scanner');
+              setVaultWindow('photos');
               setSelectedFolderId(null);
             }}
-            className={`flex h-full flex-col items-center justify-center gap-1 ${
-              activeTab === 'vault' && vaultSection === 'scanner'
-                ? 'font-semibold text-teal-700 dark:text-teal-400'
+            className={`flex h-full flex-col items-center justify-center gap-1 px-1 ${
+              activeTab === 'vault' && vaultWindow === 'photos'
+                ? 'font-bold text-teal-700 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <Camera className="h-5 w-5" />
-            <span className="text-[11px]">{lang === 'ar' ? 'تصوير' : 'Scanner'}</span>
+            <ImageIcon className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate text-[10px]">
+              {pickLang(lang, 'صوري', 'Mes Photos', 'My Photos')}
+            </span>
           </button>
 
           <button
             type="button"
-            onClick={() =>
-              handleOpenSaveSheet(selectedFolderId || spaceFolders[0]?.id || folders[0]?.id)
-            }
-            className="flex h-full flex-col items-center justify-center gap-1 text-teal-700 dark:text-teal-400"
+            onClick={() => {
+              setActiveTab('vault');
+              setVaultWindow('video');
+              setSelectedFolderId(null);
+            }}
+            className={`flex h-full flex-col items-center justify-center gap-1 px-1 ${
+              activeTab === 'vault' && vaultWindow === 'video'
+                ? 'font-bold text-teal-700 dark:text-teal-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
           >
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-teal-700 text-white">
-              <Plus className="h-4 w-4" />
-            </div>
-            <span className="text-[11px] font-semibold">
-              {lang === 'ar' ? 'حفظ' : 'Ajouter'}
+            <Video className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate text-[10px]">
+              {pickLang(lang, 'فيديوهاتي', 'Mes Vidéos', 'My Videos')}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('vault');
+              setVaultWindow('audio');
+              setSelectedFolderId(null);
+            }}
+            className={`flex h-full flex-col items-center justify-center gap-1 px-1 ${
+              activeTab === 'vault' && vaultWindow === 'audio'
+                ? 'font-bold text-teal-700 dark:text-teal-400'
+                : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
+            <Headphones className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate text-[10px]">
+              {pickLang(lang, 'صوتياتي', 'Mes Audios', 'My Audios')}
             </span>
           </button>
 
@@ -2794,14 +3422,16 @@ function VaultApp() {
               setActiveTab('settings');
               setSelectedFolderId(null);
             }}
-            className={`flex h-full flex-col items-center justify-center gap-1 ${
+            className={`flex h-full flex-col items-center justify-center gap-1 px-1 ${
               activeTab === 'settings'
-                ? 'font-semibold text-teal-700 dark:text-teal-400'
+                ? 'font-bold text-teal-700 dark:text-teal-400'
                 : 'text-slate-500 dark:text-slate-400'
             }`}
           >
-            <SlidersHorizontal className="h-5 w-5" />
-            <span className="text-[11px]">{lang === 'ar' ? 'الإعدادات' : 'Réglages'}</span>
+            <SlidersHorizontal className="h-4 w-4 shrink-0" />
+            <span className="max-w-full truncate text-[10px]">
+              {pickLang(lang, 'الإعدادات', 'Réglages', 'Settings')}
+            </span>
           </button>
         </div>
       </nav>
@@ -2812,9 +3442,12 @@ function VaultApp() {
           <div className="rounded-3xl border-2 border-dashed border-teal-700 bg-white px-8 py-6 text-center shadow-xl dark:bg-slate-900">
             <Sparkles className="mx-auto h-8 w-8 text-teal-700" />
             <p className="mt-2 text-base font-bold text-slate-900 dark:text-white">
-              {lang === 'ar'
-                ? 'أفلت الوثيقة هنا لحفظها في الخزنة'
-                : 'Déposez le document ici pour l’enregistrer'}
+              {pickLang(
+                lang,
+                'أفلت الوثيقة هنا لحفظها في الخزنة',
+                'Déposez le document ici pour l’enregistrer',
+                'Drop your document here to save'
+              )}
             </p>
           </div>
         </div>
@@ -2827,12 +3460,14 @@ function VaultApp() {
           setSaveSheetOpen(false);
           setSaveInitialFile(null);
           setSaveSourceApp(undefined);
+          setSavePresetKind(undefined);
         }}
         folders={saveInitialFile ? folders : spaceFolders.length > 0 ? spaceFolders : folders}
         defaultFolderId={saveTargetFolderId || spaceFolders[0]?.id || ''}
         defaultStorageMode={settings.storageMode ?? 'phone'}
         sourceAppName={saveSourceApp}
         initialFile={saveInitialFile}
+        presetKind={savePresetKind}
         lang={lang}
         onSave={handleSaveDocument}
       />
@@ -2877,6 +3512,11 @@ function VaultApp() {
       <AccountProfileModal
         isOpen={accountModalOpen}
         profile={settings.accountProfile}
+        settings={settings}
+        onUpdateSettings={async (next) => {
+          setSettings(next);
+          await saveSettings(next);
+        }}
         storageMode={settings.storageMode ?? 'phone'}
         onChangeStorageMode={handleChangeStorageMode}
         lang={lang}
@@ -2924,14 +3564,17 @@ function VaultApp() {
           >
             <div className="mb-3 flex items-center justify-between px-1">
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {lang === 'ar'
-                  ? 'خزنة مرافقة دائمة (Mes Documents)'
-                  : 'Coffre compagnon permanent (Mes Documents)'}
+                {pickLang(
+                  lang,
+                  'خزنة مرافقة دائمة (Mes Documents)',
+                  'Coffre compagnon permanent (Mes Documents)',
+                  'Permanent companion vault (Mes Documents)'
+                )}
               </h2>
               <button
                 type="button"
                 onClick={() => setCompanionModalOpen(false)}
-                aria-label={lang === 'ar' ? 'إغلاق' : 'Fermer'}
+                aria-label={pickLang(lang, 'إغلاق', 'Fermer', 'Close')}
                 className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
@@ -2957,7 +3600,123 @@ function VaultApp() {
 }
 
 export function App() {
-  return <VaultApp />;
+  const [guardAccount, setGuardAccount] = useState<GuardAccountSnapshot>({
+    lang: 'ar',
+    isSignedIn: false,
+    profileComplete: false,
+    fullName: '',
+    phone: '',
+    email: '',
+    postalAddress: '',
+  });
+
+  useEffect(() => {
+    void initializeVault()
+      .then((init) => {
+        const p = init.settings.accountProfile;
+        setGuardAccount((prev) => ({
+          ...prev,
+          lang: init.settings.language ?? prev.lang,
+          fullName: p?.fullName || prev.fullName,
+          phone: p?.phone || prev.phone,
+          email: p?.email || prev.email,
+          postalAddress: p?.address || prev.postalAddress,
+        }));
+      })
+      .catch(() => {});
+
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setGuardAccount((prev) => ({
+        ...prev,
+        isSignedIn: Boolean(user),
+        fullName: prev.fullName || user?.displayName || '',
+        email: prev.email || user?.email || '',
+      }));
+    });
+    return () => unsub();
+  }, []);
+
+  const handleRequestGoogleSignIn = useCallback(async () => {
+    const user = await loginWithGoogle();
+    setGuardAccount((prev) => ({
+      ...prev,
+      isSignedIn: true,
+      email: user.email || prev.email,
+      fullName: prev.fullName || user.displayName || '',
+    }));
+    return {
+      email: user.email ?? undefined,
+      name: user.displayName ?? undefined,
+    };
+  }, []);
+
+  const handleSaveRecoveryProfile = useCallback(
+    async (profile: {
+      fullName: string;
+      phone: string;
+      email: string;
+      postalCode: string;
+    }) => {
+      const init = await initializeVault();
+      const existing = init.settings.accountProfile;
+      const nextProfile: AccountProfile = {
+        fullName: profile.fullName,
+        avatarDataUrl: existing?.avatarDataUrl || '',
+        phone: profile.phone,
+        email: profile.email,
+        country: existing?.country || '',
+        address: profile.postalCode,
+        updatedAt: Date.now(),
+      };
+      await saveSettings({
+        ...init.settings,
+        accountProfile: nextProfile,
+      });
+      setGuardAccount((prev) => ({
+        ...prev,
+        fullName: nextProfile.fullName || prev.fullName,
+        phone: nextProfile.phone,
+        email: nextProfile.email,
+        postalAddress: nextProfile.address,
+      }));
+    },
+    []
+  );
+
+  const handleGuardSelectLanguage = useCallback(async (nextLang: VaultLanguage) => {
+    setGuardAccount((prev) => ({ ...prev, lang: nextLang }));
+    document.documentElement.lang = nextLang;
+    document.documentElement.dir = nextLang === 'ar' ? 'rtl' : 'ltr';
+    window.dispatchEvent(new CustomEvent(APP_LANGUAGE_CHANGED_EVENT, { detail: nextLang }));
+    try {
+      const init = await initializeVault();
+      if (init.settings.language !== nextLang) {
+        await saveSettings({ ...init.settings, language: nextLang });
+      }
+    } catch {
+      // ignore IndexedDB sync error during lock screen switch
+    }
+  }, []);
+
+  return (
+    <SmartGuardGate
+      lang={guardAccount.lang}
+      isSignedIn={guardAccount.isSignedIn}
+      userName={guardAccount.fullName}
+      userPhone={guardAccount.phone}
+      userEmail={guardAccount.email}
+      postalAddress={guardAccount.postalAddress}
+      postalCode={extractPostalDigits(undefined, guardAccount.postalAddress)}
+      onRequestGoogleSignIn={handleRequestGoogleSignIn}
+      onSaveRecoveryProfile={handleSaveRecoveryProfile}
+      onSelectLanguage={(nextLang) => void handleGuardSelectLanguage(nextLang)}
+      appName="MyDoc Vault"
+      hideBottomDock
+      gateSuspended={!guardAccount.isSignedIn || !guardAccount.profileComplete}
+    >
+      <VaultApp onGuardAccountChange={setGuardAccount} />
+    </SmartGuardGate>
+  );
 }
 
 export default App;

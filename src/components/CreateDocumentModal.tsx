@@ -18,7 +18,9 @@ import {
   StorageLocationMode,
   VaultDocument,
   VaultFolder,
+  VaultLanguage,
 } from '../types/vault';
+import { getLocalizedFolderName, pickLang } from '../lib/i18n';
 import { exportHtmlToDocxBlob } from '../lib/offlineOfficeTools';
 import {
   ScanPageSpec,
@@ -34,7 +36,7 @@ interface CreateDocumentModalProps {
   storageMode: StorageLocationMode;
   accountProfile?: AccountProfile;
   businessName?: string;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onClose: () => void;
   onSaveToVault: (doc: VaultDocument) => Promise<void>;
   onOpenFullEditor?: (mode: 'word' | 'pdf', folderId: string) => void;
@@ -46,40 +48,50 @@ const DOC_TYPES: Array<{
   kind: CreateDocKind;
   labelAr: string;
   labelFr: string;
+  labelEn: string;
   subAr: string;
   subFr: string;
+  subEn: string;
   icon: typeof FileText;
 }> = [
   {
     kind: 'word',
     labelAr: 'Word',
     labelFr: 'Word',
+    labelEn: 'Word',
     subAr: 'ملف نصي (.docx)',
     subFr: 'Document (.docx)',
+    subEn: 'Document (.docx)',
     icon: FileSpreadsheet,
   },
   {
     kind: 'pdf',
     labelAr: 'PDF',
     labelFr: 'PDF',
+    labelEn: 'PDF',
     subAr: 'مستند PDF جاهز',
     subFr: 'Document (.pdf)',
+    subEn: 'Document (.pdf)',
     icon: FileText,
   },
   {
     kind: 'image',
     labelAr: 'صورة',
     labelFr: 'Image',
+    labelEn: 'Image',
     subAr: 'صورة أو كاميرا',
     subFr: 'Photo ou galerie',
+    subEn: 'Photo or gallery',
     icon: ImageIcon,
   },
   {
     kind: 'scanner',
     labelAr: 'سكانير',
     labelFr: 'Scanner',
+    labelEn: 'Scanner',
     subAr: 'مسح ضوئي PDF',
     subFr: 'Scan vers PDF',
+    subEn: 'Scan to PDF',
     icon: ScanLine,
   },
 ];
@@ -420,9 +432,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
   const handleSave = async () => {
     if (!targetFolder) {
       setError(
-        lang === 'ar'
-          ? 'اختر الملف في الخزنة أولاً.'
-          : 'Choisissez un dossier dans le coffre.'
+        pickLang(
+          lang,
+          'اختر الملف في الخزنة أولاً.',
+          'Choisissez un dossier dans le coffre.',
+          'Choose a vault folder first.'
+        )
       );
       return;
     }
@@ -433,9 +448,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     if (docKind === 'word') {
       if (!title.trim() && !body.trim()) {
         setError(
-          lang === 'ar'
-            ? 'اكتب عنواناً أو نصاً لمستند Word أولاً.'
-            : 'Ajoutez un titre ou du texte pour le document Word.'
+          pickLang(
+            lang,
+            'اكتب عنواناً أو نصاً لمستند Word أولاً.',
+            'Ajoutez un titre ou du texte pour le document Word.',
+            'Enter a title or text for the Word document first.'
+          )
         );
         return;
       }
@@ -443,7 +461,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
       setBusy(true);
       try {
         const finalTitle =
-          title.trim() || (lang === 'ar' ? 'مستند Word' : 'Document Word');
+          title.trim() || pickLang(lang, 'مستند Word', 'Document Word', 'Word Document');
         const paragraphs = body
           .split('\n')
           .map((line) => `<p>${escapeHtml(line) || '&nbsp;'}</p>`)
@@ -476,9 +494,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
       } catch {
         onNotify?.(
           'err',
-          lang === 'ar'
-            ? 'تعذر إنشاء ملف Word'
-            : 'Erreur lors de la création du fichier Word'
+          pickLang(lang, 'تعذر إنشاء ملف Word', 'Erreur lors de la création du fichier Word', 'Could not create Word file')
         );
       } finally {
         setBusy(false);
@@ -489,9 +505,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     if (docKind === 'pdf') {
       if (!title.trim() && !body.trim() && !imagePreviewUrl) {
         setError(
-          lang === 'ar'
-            ? 'اكتب نصاً أو أرفق صورة لإنشاء ملف PDF.'
-            : 'Ajoutez du texte ou une image pour créer le PDF.'
+          pickLang(
+            lang,
+            'اكتب نصاً أو أرفق صورة لإنشاء ملف PDF.',
+            'Ajoutez du texte ou une image pour créer le PDF.',
+            'Add text or an image to create the PDF.'
+          )
         );
         return;
       }
@@ -499,9 +518,9 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
       setBusy(true);
       try {
         const finalTitle =
-          title.trim() || (lang === 'ar' ? 'مستند PDF' : 'Document PDF');
+          title.trim() || pickLang(lang, 'مستند PDF', 'Document PDF', 'PDF Document');
         const dateLabel = new Intl.DateTimeFormat(
-          lang === 'ar' ? 'ar-MA' : 'fr-FR',
+          lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR',
           { year: 'numeric', month: 'short', day: 'numeric' }
         ).format(new Date());
 
@@ -549,9 +568,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
       } catch {
         onNotify?.(
           'err',
-          lang === 'ar'
-            ? 'تعذر إنشاء ملف PDF'
-            : 'Erreur lors de la création du PDF'
+          pickLang(lang, 'تعذر إنشاء ملف PDF', 'Erreur lors de la création du PDF', 'Could not create PDF file')
         );
       } finally {
         setBusy(false);
@@ -562,9 +579,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     if (docKind === 'image') {
       if (!pickedImageFile) {
         setError(
-          lang === 'ar'
-            ? 'التقط صورة أو اخترها من جهازك أولاً.'
-            : 'Prenez une photo ou choisissez une image.'
+          pickLang(
+            lang,
+            'التقط صورة أو اخترها من جهازك أولاً.',
+            'Prenez une photo ou choisissez une image.',
+            'Take a photo or choose an image first.'
+          )
         );
         return;
       }
@@ -574,7 +594,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
         const finalTitle =
           title.trim() ||
           pickedImageFile.name.replace(/\.[^.]+$/, '') ||
-          (lang === 'ar' ? 'صورة جديدة' : 'Image');
+          pickLang(lang, 'صورة جديدة', 'Image', 'New image');
         const ext =
           pickedImageFile.name.split('.').pop()?.toLowerCase() || 'jpg';
         const safeName = sanitizeSlug(finalTitle, 'image');
@@ -597,7 +617,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
       } catch {
         onNotify?.(
           'err',
-          lang === 'ar' ? 'تعذر حفظ الصورة' : 'Erreur lors de la sauvegarde'
+          pickLang(lang, 'تعذر حفظ الصورة', 'Erreur lors de la sauvegarde', 'Failed to save image')
         );
       } finally {
         setBusy(false);
@@ -608,9 +628,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     // scanner -> PDF
     if (scanPages.length === 0) {
       setError(
-        lang === 'ar'
-          ? 'صوّر صفحة واحدة على الأقل أو اختر صوراً للمسح الضوئي.'
-          : 'Numérisez ou importez au moins une page.'
+        pickLang(
+          lang,
+          'صوّر صفحة واحدة على الأقل أو اختر صوراً للمسح الضوئي.',
+          'Numérisez ou importez au moins une page.',
+          'Scan or upload at least one page.'
+        )
       );
       return;
     }
@@ -618,7 +641,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     setBusy(true);
     try {
       const finalTitle =
-        title.trim() || (lang === 'ar' ? 'وثيقة ممسوحة ضوئياً' : 'Document scanné');
+        title.trim() || pickLang(lang, 'وثيقة ممسوحة ضوئياً', 'Document scanné', 'Scanned document');
       const pdfBlob = await buildMultiPagePdfFromScannedPages(scanPages, {
         title: finalTitle,
         includeTextNotesPages: false,
@@ -634,10 +657,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
         mimeType: 'application/pdf',
         size: pdfBlob.size,
         blob: pdfBlob,
-        notes:
-          lang === 'ar'
-            ? `سكانير (${scanPages.length} صفحة)`
-            : `Scanner (${scanPages.length} page${scanPages.length > 1 ? 's' : ''})`,
+        notes: pickLang(
+          lang,
+          `سكانير (${scanPages.length} صفحة)`,
+          `Scanner (${scanPages.length} page${scanPages.length > 1 ? 's' : ''})`,
+          `Scanner (${scanPages.length} page${scanPages.length > 1 ? 's' : ''})`
+        ),
         storageLocation: storageMode,
         createdAt: now,
         updatedAt: now,
@@ -646,20 +671,14 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
     } catch {
       onNotify?.(
         'err',
-        lang === 'ar'
-          ? 'تعذر إنشاء ملف السكانير PDF'
-          : 'Erreur lors de la création du scan PDF'
+        pickLang(lang, 'تعذر إنشاء ملف السكانير PDF', 'Erreur lors de la création du scan PDF', 'Could not create scanned PDF')
       );
     } finally {
       setBusy(false);
     }
   };
 
-  const folderLabel = selectedFolderObj
-    ? lang === 'ar'
-      ? selectedFolderObj.nameAr
-      : selectedFolderObj.nameFr
-    : '';
+  const folderLabel = selectedFolderObj ? getLocalizedFolderName(selectedFolderObj, lang) : '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-xs sm:items-center sm:p-4">
@@ -672,19 +691,22 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'إنشاء مستند' : 'Créer un document'}
+                {pickLang(lang, 'إنشاء مستند', 'Créer un document', 'Create document')}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {lang === 'ar'
-                  ? 'اختر نوع المستند (Word أو PDF أو صورة أو سكانير) ثم الملف للحفظ في الخزنة.'
-                  : 'Choisissez le type (Word, PDF, Image ou Scanner) puis le dossier du coffre.'}
+                {pickLang(
+                  lang,
+                  'اختر نوع المستند (Word أو PDF أو صورة أو سكانير) ثم الملف للحفظ في الخزنة.',
+                  'Choisissez le type (Word, PDF, Image ou Scanner) puis le dossier du coffre.',
+                  'Choose the document type (Word, PDF, Image, or Scanner) and destination folder.'
+                )}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={resetAndClose}
-            aria-label={lang === 'ar' ? 'إغلاق' : 'Fermer'}
+            aria-label={pickLang(lang, 'إغلاق', 'Fermer', 'Close')}
             className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
           >
             <X className="h-5 w-5" />
@@ -701,7 +723,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
           {/* 1. Document Type Choice */}
           <div>
             <span className="mb-2 block text-xs font-bold text-slate-800 dark:text-slate-200">
-              {lang === 'ar' ? '1. نوع المستند' : '1. Type de document'}
+              {pickLang(lang, '1. نوع المستند', '1. Type de document', '1. Document type')}
             </span>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {DOC_TYPES.map((item) => {
@@ -731,11 +753,11 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                         }`}
                       />
                       <span className="text-sm font-bold">
-                        {lang === 'ar' ? item.labelAr : item.labelFr}
+                        {pickLang(lang, item.labelAr, item.labelFr, item.labelEn)}
                       </span>
                     </div>
                     <span className="text-[11px] opacity-80">
-                      {lang === 'ar' ? item.subAr : item.subFr}
+                      {pickLang(lang, item.subAr, item.subFr, item.subEn)}
                     </span>
                   </button>
                 );
@@ -748,9 +770,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
             <span className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-200">
               <FolderOpen className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
               <span>
-                {lang === 'ar'
-                  ? '2. الملف المختار في الخزنة'
-                  : '2. Dossier choisi dans le coffre'}
+                {pickLang(
+                  lang,
+                  '2. الملف المختار في الخزنة',
+                  '2. Dossier choisi dans le coffre',
+                  '2. Target vault folder'
+                )}
               </span>
             </span>
             <select
@@ -760,30 +785,32 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
             >
               {personalFolders.length > 0 && (
                 <optgroup
-                  label={
-                    lang === 'ar'
-                      ? 'ملفاتي الشخصية (البارتيكلي)'
-                      : 'Mes Documents (Particulier)'
-                  }
+                  label={pickLang(
+                    lang,
+                    'ملفاتي الشخصية (البارتيكلي)',
+                    'Mes Documents (Particulier)',
+                    'Personal Documents'
+                  )}
                 >
                   {personalFolders.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {lang === 'ar' ? f.nameAr : f.nameFr}
+                      {getLocalizedFolderName(f, lang)}
                     </option>
                   ))}
                 </optgroup>
               )}
               {proFolders.length > 0 && (
                 <optgroup
-                  label={
-                    lang === 'ar'
-                      ? 'الوثائق المهنية (بروفيسيونال)'
-                      : 'Professionnel (Pro)'
-                  }
+                  label={pickLang(
+                    lang,
+                    'الوثائق المهنية (بروفيسيونال)',
+                    'Professionnel (Pro)',
+                    'Professional (Business)'
+                  )}
                 >
                   {proFolders.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {lang === 'ar' ? f.nameAr : f.nameFr}
+                      {getLocalizedFolderName(f, lang)}
                     </option>
                   ))}
                 </optgroup>
@@ -794,7 +821,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
           {/* 3. Document Content / Capture Area */}
           <label className="block">
             <span className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-200">
-              {lang === 'ar' ? 'اسم / عنوان المستند' : 'Titre du document'}
+              {pickLang(lang, 'اسم / عنوان المستند', 'Titre du document', 'Document title')}
             </span>
             <input
               type="text"
@@ -802,20 +829,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
               onChange={(e) => setTitle(e.target.value)}
               placeholder={
                 docKind === 'word'
-                  ? lang === 'ar'
-                    ? 'مثال: طلب إداري أو رسالة...'
-                    : 'Ex: Demande administrative...'
+                  ? pickLang(lang, 'مثال: طلب إداري أو رسالة...', 'Ex: Demande administrative...', 'e.g. Official letter...')
                   : docKind === 'pdf'
-                    ? lang === 'ar'
-                      ? 'مثال: تصريح أو شهادة مكتوبة...'
-                      : 'Ex: Attestation sur l’honneur...'
+                    ? pickLang(lang, 'مثال: تصريح أو شهادة مكتوبة...', 'Ex: Attestation sur l’honneur...', 'e.g. Written declaration...')
                     : docKind === 'image'
-                      ? lang === 'ar'
-                        ? 'مثال: صورة الفاتورة أو البطاقة...'
-                        : 'Ex: Photo de facture...'
-                      : lang === 'ar'
-                        ? 'مثال: نسخة ممسوحة للعقد...'
-                        : 'Ex: Scan du contrat...'
+                      ? pickLang(lang, 'مثال: صورة الفاتورة أو البطاقة...', 'Ex: Photo de facture...', 'e.g. Invoice photo...')
+                      : pickLang(lang, 'مثال: نسخة ممسوحة للعقد...', 'Ex: Scan du contrat...', 'e.g. Contract scan...')
               }
               className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-sm text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
@@ -826,7 +845,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  {lang === 'ar' ? 'محتوى مستند Word' : 'Contenu du document Word'}
+                  {pickLang(lang, 'محتوى مستند Word', 'Contenu du document Word', 'Word document content')}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -849,7 +868,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                         : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    LTR (Français)
+                    LTR (FR / EN)
                   </button>
                 </div>
               </div>
@@ -858,11 +877,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 dir={wordDir}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder={
-                  lang === 'ar'
-                    ? 'اكتب نص ملف Word هنا...'
-                    : 'Rédigez le contenu Word ici...'
-                }
+                placeholder={pickLang(
+                  lang,
+                  'اكتب نص ملف Word هنا...',
+                  'Rédigez le contenu Word ici...',
+                  'Write Word content here...'
+                )}
                 className="w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
@@ -875,19 +895,23 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 rows={5}
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder={
-                  lang === 'ar'
-                    ? 'اكتب نص مستند PDF هنا...'
-                    : 'Rédigez le contenu du PDF ici...'
-                }
+                placeholder={pickLang(
+                  lang,
+                  'اكتب نص مستند PDF هنا...',
+                  'Rédigez le contenu du PDF ici...',
+                  'Write PDF content here...'
+                )}
                 className="w-full rounded-xl border border-slate-200 bg-white p-3.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-800/40">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    {lang === 'ar'
-                      ? 'إرفاق صورة في PDF (اختياري)'
-                      : 'Joindre une image au PDF (optionnel)'}
+                    {pickLang(
+                      lang,
+                      'إرفاق صورة في PDF (اختياري)',
+                      'Joindre une image au PDF (optionnel)',
+                      'Attach image to PDF (optional)'
+                    )}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
@@ -896,7 +920,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
                       <Upload className="h-3.5 w-3.5" />
-                      <span>{lang === 'ar' ? 'من الجهاز' : 'Fichier'}</span>
+                      <span>{pickLang(lang, 'من الجهاز', 'Fichier', 'File')}</span>
                     </button>
                     <button
                       type="button"
@@ -904,7 +928,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                       className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                     >
                       <Camera className="h-3.5 w-3.5" />
-                      <span>{lang === 'ar' ? 'كاميرا' : 'Caméra'}</span>
+                      <span>{pickLang(lang, 'كاميرا', 'Caméra', 'Camera')}</span>
                     </button>
                     {imagePreviewUrl && (
                       <button
@@ -923,7 +947,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 {imagePreviewUrl && (
                   <img
                     src={imagePreviewUrl}
-                    alt={lang === 'ar' ? 'معاينة' : 'Aperçu'}
+                    alt={pickLang(lang, 'معاينة', 'Aperçu', 'Preview')}
                     referrerPolicy="no-referrer"
                     className="mt-2.5 max-h-40 w-full rounded-xl border border-slate-200 bg-white object-contain dark:border-slate-700 dark:bg-slate-900"
                   />
@@ -943,7 +967,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800"
                   >
                     <Camera className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'التقاط صورة بالكاميرا' : 'Prendre une photo'}</span>
+                    <span>{pickLang(lang, 'التقاط صورة بالكاميرا', 'Prendre une photo', 'Take a photo')}</span>
                   </button>
                   <button
                     type="button"
@@ -951,14 +975,14 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                     className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <Upload className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'اختيار صورة من الهاتف' : 'Choisir depuis la galerie'}</span>
+                    <span>{pickLang(lang, 'اختيار صورة من الهاتف', 'Choisir depuis la galerie', 'Choose from gallery')}</span>
                   </button>
                 </div>
                 {imagePreviewUrl && (
                   <div className="mt-3">
                     <img
                       src={imagePreviewUrl}
-                      alt={lang === 'ar' ? 'معاينة الصورة' : 'Aperçu'}
+                      alt={pickLang(lang, 'معاينة الصورة', 'Aperçu', 'Image preview')}
                       referrerPolicy="no-referrer"
                       className="mx-auto max-h-56 rounded-xl border border-slate-200 bg-white object-contain dark:border-slate-700 dark:bg-slate-900"
                     />
@@ -969,9 +993,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 type="text"
                 value={body}
                 onChange={(e) => setBody(e.target.value)}
-                placeholder={
-                  lang === 'ar' ? 'ملاحظة حول الصورة (اختياري)...' : 'Note (optionnel)...'
-                }
+                placeholder={pickLang(lang, 'ملاحظة حول الصورة (اختياري)...', 'Note (optionnel)...', 'Image note (optional)...')}
                 className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3.5 text-xs text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </div>
@@ -988,7 +1010,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 text-xs font-bold text-white hover:bg-teal-800"
                   >
                     <Camera className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'تصوير' : 'Scanner'}</span>
+                    <span>{pickLang(lang, 'تصوير', 'Scanner', 'Scan')}</span>
                   </button>
                   <button
                     type="button"
@@ -996,16 +1018,19 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                     className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   >
                     <Upload className="h-4 w-4" />
-                    <span>{lang === 'ar' ? 'صورة' : 'Photo'}</span>
+                    <span>{pickLang(lang, 'صورة', 'Photo', 'Photo')}</span>
                   </button>
                 </div>
               </div>
 
               {scanPages.length === 0 ? (
                 <p className="py-3 text-center text-xs text-slate-500 dark:text-slate-400">
-                  {lang === 'ar'
-                    ? 'صوّر الورقة ثم اضغط حفظ.'
-                    : 'Photographiez la page, puis enregistrez.'}
+                  {pickLang(
+                    lang,
+                    'صوّر الورقة ثم اضغط حفظ.',
+                    'Photographiez la page, puis enregistrez.',
+                    'Capture the page, then save.'
+                  )}
                 </p>
               ) : (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
@@ -1033,13 +1058,13 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                       </div>
                       <div className="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold text-slate-700 dark:text-slate-300">
                         <span>
-                          {lang === 'ar' ? `ص ${idx + 1}` : `P.${idx + 1}`}
+                          {pickLang(lang, `ص ${idx + 1}`, `P.${idx + 1}`, `P.${idx + 1}`)}
                         </span>
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
                             onClick={() => handleRotateScanPage(p.id)}
-                            aria-label={lang === 'ar' ? 'تدوير' : 'Pivoter'}
+                            aria-label={pickLang(lang, 'تدوير', 'Pivoter', 'Rotate')}
                             className="rounded-lg p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
                           >
                             <RotateCw className="h-3.5 w-3.5" />
@@ -1047,7 +1072,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoveScanPage(p.id)}
-                            aria-label={lang === 'ar' ? 'حذف' : 'Supprimer'}
+                            aria-label={pickLang(lang, 'حذف', 'Supprimer', 'Delete')}
                             className="rounded-lg p-1.5 text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1071,9 +1096,12 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-700"
               />
               <span>
-                {lang === 'ar'
-                  ? 'إدراج اسم الحساب ومعلومات التواصل أسفل المستند'
-                  : 'Inclure mes coordonnées en bas du document'}
+                {pickLang(
+                  lang,
+                  'إدراج اسم الحساب ومعلومات التواصل أسفل المستند',
+                  'Inclure mes coordonnées en bas du document',
+                  'Include my contact details at the bottom'
+                )}
               </span>
             </label>
           )}
@@ -1134,16 +1162,10 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
               <FilePlus2 className="h-4 w-4 shrink-0" />
               <span className="truncate">
                 {busy
-                  ? lang === 'ar'
-                    ? 'جاري الحفظ في الخزنة...'
-                    : 'Enregistrement...'
+                  ? pickLang(lang, 'جاري الحفظ في الخزنة...', 'Enregistrement...', 'Saving to vault...')
                   : folderLabel
-                    ? lang === 'ar'
-                      ? `حفظ في «${folderLabel}»`
-                      : `Enregistrer dans « ${folderLabel} »`
-                    : lang === 'ar'
-                      ? 'حفظ في الخزنة'
-                      : 'Enregistrer dans le coffre'}
+                    ? pickLang(lang, `حفظ في «${folderLabel}»`, `Enregistrer dans « ${folderLabel} »`, `Save to "${folderLabel}"`)
+                    : pickLang(lang, 'حفظ في الخزنة', 'Enregistrer dans le coffre', 'Save to vault')}
               </span>
             </button>
 
@@ -1158,7 +1180,7 @@ export const CreateDocumentModal: React.FC<CreateDocumentModalProps> = ({
                 className="inline-flex min-h-[46px] items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <span>
-                  {lang === 'ar' ? 'فتح المحرر الكامل' : 'Éditeur complet'}
+                  {pickLang(lang, 'فتح المحرر الكامل', 'Éditeur complet', 'Full editor')}
                 </span>
               </button>
             )}

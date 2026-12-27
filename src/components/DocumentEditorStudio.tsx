@@ -23,7 +23,8 @@ import {
   Underline,
   Upload,
 } from 'lucide-react';
-import { VaultDocument, VaultFolder } from '../types/vault';
+import { VaultDocument, VaultFolder, VaultLanguage } from '../types/vault';
+import { getLocalizedFolderName, pickLang } from '../lib/i18n';
 import {
   buildMultiPagePdfFromBlocks,
   buildMultiPagePdfFromPagesArray,
@@ -50,7 +51,7 @@ interface DocumentEditorStudioProps {
   deviceFingerprint?: string | null;
   initialMode?: EditorMode;
   initialFolderId?: string;
-  lang: 'ar' | 'fr';
+  lang: VaultLanguage;
   onSaveToVault: (doc: VaultDocument) => Promise<void>;
   onNotify: (type: 'ok' | 'err', text: string) => void;
 }
@@ -116,7 +117,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
     } catch {
       // ignore
     }
-    return lang === 'ar' ? 'مستند نصي جديد' : 'Nouveau document Word';
+    return pickLang(lang, 'مستند نصي جديد', 'Nouveau document Word', 'New Word document');
   });
   const [wordDir, setWordDir] = useState<'rtl' | 'ltr'>(() => {
     try {
@@ -134,9 +135,12 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
     } catch {
       // ignore
     }
-    return lang === 'ar'
-      ? '<p>اكتب مستندك هنا أو استورد ملف Word (.docx) أو نص (.txt)...</p>'
-      : '<p>Rédigez votre document ici ou importez un fichier .docx / .txt...</p>';
+    return pickLang(
+      lang,
+      '<p>اكتب مستندك هنا أو استورد ملف Word (.docx) أو نص (.txt)...</p>',
+      '<p>Rédigez votre document ici ou importez un fichier .docx / .txt...</p>',
+      '<p>Write your document here or import a .docx / .txt file...</p>'
+    );
   });
   const wordEditorRef = useRef<HTMLDivElement>(null);
   const wordImportRef = useRef<HTMLInputElement>(null);
@@ -158,7 +162,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       if (!silent) {
         onNotify(
           'ok',
-          lang === 'ar' ? 'تم حفظ مسودة Word محلياً.' : 'Brouillon Word enregistré.'
+          pickLang(lang, 'تم حفظ مسودة Word محلياً.', 'Brouillon Word enregistré.', 'Word draft saved locally.')
         );
       }
     } catch {
@@ -174,7 +178,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
     } catch {
       // ignore
     }
-    return lang === 'ar' ? 'جدول الحسابات والمبيعات' : 'Tableau de calcul';
+    return pickLang(lang, 'جدول الحسابات والمبيعات', 'Tableau de calcul', 'Spreadsheet');
   });
   const [grid, setGrid] = useState<string[][]>(() => {
     try {
@@ -187,9 +191,9 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       // ignore
     }
     const g = createEmptyGrid(14, 7);
-    g[0][0] = lang === 'ar' ? 'البند' : 'Article';
-    g[0][1] = lang === 'ar' ? 'المبلغ' : 'Montant';
-    g[1][0] = lang === 'ar' ? 'المجموع' : 'Total';
+    g[0][0] = pickLang(lang, 'البند', 'Article', 'Item');
+    g[0][1] = pickLang(lang, 'المبلغ', 'Montant', 'Amount');
+    g[1][0] = pickLang(lang, 'المجموع', 'Total', 'Total');
     g[1][1] = '=SUM(B2:B10)';
     return g;
   });
@@ -205,7 +209,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       if (!silent) {
         onNotify(
           'ok',
-          lang === 'ar' ? 'تم حفظ مسودة Excel محلياً.' : 'Brouillon Excel enregistré.'
+          pickLang(lang, 'تم حفظ مسودة Excel محلياً.', 'Brouillon Excel enregistré.', 'Spreadsheet draft saved.')
         );
       }
     } catch {
@@ -221,7 +225,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
     } catch {
       // ignore
     }
-    return lang === 'ar' ? 'ملف PDF معدّل وموقّع' : 'PDF modifié et signé';
+    return pickLang(lang, 'ملف PDF معدّل وموقّع', 'PDF modifié et signé', 'Edited & signed PDF');
   });
   const [pdfPages, setPdfPages] = useState<string[]>(() => {
     try {
@@ -234,15 +238,18 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       // ignore
     }
     return [
-      lang === 'ar'
-        ? 'افتح أي ملف PDF لاستخراج نصوصه وتعديلها هنا، ثم أضف توقيعك الرقمي في الأسفل.'
-        : 'Ouvrez un PDF pour en extraire le texte, modifiez-le puis ajoutez votre signature numérique.',
+      pickLang(
+        lang,
+        'افتح أي ملف PDF لاستخراج نصوصه وتعديلها هنا، ثم أضف توقيعك الرقمي في الأسفل.',
+        'Ouvrez un PDF pour en extraire le texte, modifiez-le puis ajoutez votre signature numérique.',
+        'Open a PDF to extract and edit its text, then add your digital signature below.'
+      ),
     ];
   });
   const [activePdfPageIdx, setActivePdfPageIdx] = useState(0);
   const [pdfDir, setPdfDir] = useState<'rtl' | 'ltr'>(lang === 'ar' ? 'rtl' : 'ltr');
   const [signerName, setSignerName] = useState(
-    lang === 'ar' ? 'المالك المعتمد للخزنة' : 'Titulaire du coffre'
+    pickLang(lang, 'المالك المعتمد للخزنة', 'Titulaire du coffre', 'Vault owner')
   );
   const [includeSignature, setIncludeSignature] = useState(true);
   const [sigPenColor, setSigPenColor] = useState('#0F172A');
@@ -267,7 +274,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       if (!silent) {
         onNotify(
           'ok',
-          lang === 'ar' ? 'تم حفظ مسودة PDF محلياً.' : 'Brouillon PDF enregistré.'
+          pickLang(lang, 'تم حفظ مسودة PDF محلياً.', 'Brouillon PDF enregistré.', 'PDF draft saved locally.')
         );
       }
     } catch {
@@ -297,14 +304,17 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       }
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم استيراد "${file.name}" بنجاح للتعديل.`
-          : `"${file.name}" importé pour édition.`
+        pickLang(
+          lang,
+          `تم استيراد "${file.name}" بنجاح للتعديل.`,
+          `"${file.name}" importé pour édition.`,
+          `"${file.name}" imported for editing.`
+        )
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar' ? 'تعذر قراءة الملف (.docx / .txt).' : 'Impossible de lire ce fichier.'
+        pickLang(lang, 'تعذر قراءة الملف (.docx / .txt).', 'Impossible de lire ce fichier.', 'Could not read file (.docx / .txt).')
       );
     } finally {
       setBusy(false);
@@ -350,13 +360,16 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
         triggerDownload(blob, `${safeTitle}.${ext}`);
         onNotify(
           'ok',
-          lang === 'ar'
-            ? `تم تصدير ملف ${ext.toUpperCase()} بنجاح.`
-            : `Fichier ${ext.toUpperCase()} exporté.`
+          pickLang(
+            lang,
+            `تم تصدير ملف ${ext.toUpperCase()} بنجاح.`,
+            `Fichier ${ext.toUpperCase()} exporté.`,
+            `${ext.toUpperCase()} exported successfully.`
+          )
         );
       }
     } catch {
-      onNotify('err', lang === 'ar' ? 'حدث خطأ أثناء التصدير.' : 'Erreur d’export.');
+      onNotify('err', pickLang(lang, 'حدث خطأ أثناء التصدير.', 'Erreur d’export.', 'Export failed.'));
     } finally {
       setBusy(false);
     }
@@ -403,12 +416,15 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       setSelectedCell({ r: 0, c: 0 });
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم استيراد الجدول "${file.name}" بنجاح.`
-          : `Tableur "${file.name}" importé.`
+        pickLang(
+          lang,
+          `تم استيراد الجدول "${file.name}" بنجاح.`,
+          `Tableur "${file.name}" importé.`,
+          `Spreadsheet "${file.name}" imported.`
+        )
       );
     } catch {
-      onNotify('err', lang === 'ar' ? 'تعذر قراءة ملف الجدول.' : 'Impossible de lire le tableur.');
+      onNotify('err', pickLang(lang, 'تعذر قراءة ملف الجدول.', 'Impossible de lire le tableur.', 'Failed to read spreadsheet.'));
     } finally {
       setBusy(false);
       e.target.value = '';
@@ -456,13 +472,16 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
         triggerDownload(blob, `${safeTitle}.${format}`);
         onNotify(
           'ok',
-          lang === 'ar'
-            ? `تم تصدير الجدول بصيغة ${format.toUpperCase()}.`
-            : `Tableur exporté en ${format.toUpperCase()}.`
+          pickLang(
+            lang,
+            `تم تصدير الجدول بصيغة ${format.toUpperCase()}.`,
+            `Tableur exporté en ${format.toUpperCase()}.`,
+            `Spreadsheet exported as ${format.toUpperCase()}.`
+          )
         );
       }
     } catch {
-      onNotify('err', lang === 'ar' ? 'فشل تصدير الجدول.' : 'Échec d’export.');
+      onNotify('err', pickLang(lang, 'فشل تصدير الجدول.', 'Échec d’export.', 'Spreadsheet export failed.'));
     } finally {
       setBusy(false);
     }
@@ -482,16 +501,22 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
       setPdfTitle(titleName.replace(/\.pdf$/i, ''));
       onNotify(
         'ok',
-        lang === 'ar'
-          ? `تم استخراج نصوص ${extracted.length} صفحات من PDF للتعديل.`
-          : `${extracted.length} page(s) extraite(s) pour édition.`
+        pickLang(
+          lang,
+          `تم استخراج نصوص ${extracted.length} صفحات من PDF للتعديل.`,
+          `${extracted.length} page(s) extraite(s) pour édition.`,
+          `Extracted text from ${extracted.length} page(s) for editing.`
+        )
       );
     } catch {
       onNotify(
         'err',
-        lang === 'ar'
-          ? 'تعذر قراءة ملف PDF أو أنه محمي بكلمة سر.'
-          : 'Impossible de lire ce PDF.'
+        pickLang(
+          lang,
+          'تعذر قراءة ملف PDF أو أنه محمي بكلمة سر.',
+          'Impossible de lire ce PDF.',
+          'Unable to read PDF (it may be password-protected).'
+        )
       );
     } finally {
       setBusy(false);
@@ -566,7 +591,9 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
     try {
       savePdfDraft(true);
       const safeTitle = (pdfTitle.trim() || 'signed-document').replace(/[<>:"/\\|?*]/g, '-');
-      const nowStr = new Date().toLocaleDateString(lang === 'ar' ? 'ar-MA' : 'fr-FR');
+      const nowStr = new Date().toLocaleDateString(
+        lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-US' : 'fr-FR'
+      );
       const blob = await buildMultiPagePdfFromPagesArray(pdfPages, {
         dir: pdfDir,
         title: pdfTitle.trim() || undefined,
@@ -597,13 +624,16 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
         triggerDownload(blob, `${safeTitle}.pdf`);
         onNotify(
           'ok',
-          lang === 'ar'
-            ? 'تم تصدير ملف PDF متعدد الصفحات بالتوقيع الرقمي.'
-            : 'PDF multi-pages signé exporté.'
+          pickLang(
+            lang,
+            'تم تصدير ملف PDF متعدد الصفحات بالتوقيع الرقمي.',
+            'PDF multi-pages signé exporté.',
+            'Multi-page signed PDF exported.'
+          )
         );
       }
     } catch {
-      onNotify('err', lang === 'ar' ? 'فشل تصدير PDF.' : 'Échec d’export PDF.');
+      onNotify('err', pickLang(lang, 'فشل تصدير PDF.', 'Échec d’export PDF.', 'PDF export failed.'));
     } finally {
       setBusy(false);
     }
@@ -633,7 +663,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               }`}
             >
               <FileText className="h-4 w-4 shrink-0" />
-              <span>{lang === 'ar' ? 'وضع Word' : 'Mode Word'}</span>
+              <span>{pickLang(lang, 'Word', 'Word', 'Word')}</span>
             </button>
             <button
               type="button"
@@ -645,7 +675,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               }`}
             >
               <FileSpreadsheet className="h-4 w-4 shrink-0" />
-              <span>{lang === 'ar' ? 'وضع Excel' : 'Mode Excel'}</span>
+              <span>{pickLang(lang, 'Excel', 'Excel', 'Excel')}</span>
             </button>
             <button
               type="button"
@@ -657,13 +687,13 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               }`}
             >
               <PenTool className="h-4 w-4 shrink-0" />
-              <span>{lang === 'ar' ? 'وضع PDF والتوقيع' : 'Mode PDF & Signature'}</span>
+              <span>{pickLang(lang, 'PDF', 'PDF', 'PDF')}</span>
             </button>
           </div>
 
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
             <span className="whitespace-nowrap">
-              {lang === 'ar' ? 'الحفظ في مجلد:' : 'Dossier cible :'}
+              {pickLang(lang, 'الحفظ في مجلد:', 'Dossier cible :', 'Save to folder:')}
             </span>
             <select
               value={targetFolderId}
@@ -672,7 +702,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
             >
               {folders.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {lang === 'ar' ? f.nameAr : f.nameFr}
+                  {getLocalizedFolderName(f, lang)}
                 </option>
               ))}
             </select>
@@ -688,7 +718,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               type="text"
               value={wordTitle}
               onChange={(e) => setWordTitle(e.target.value)}
-              placeholder={lang === 'ar' ? 'عنوان المستند...' : 'Titre du document...'}
+              placeholder={pickLang(lang, 'عنوان المستند...', 'Titre du document...', 'Document title...')}
               className="min-h-[42px] min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
             <div className="flex flex-wrap gap-2">
@@ -705,7 +735,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Upload className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
-                <span>{lang === 'ar' ? 'استيراد .docx / .txt' : 'Importer .docx / .txt'}</span>
+                <span>{pickLang(lang, 'استيراد .docx / .txt', 'Importer .docx / .txt', 'Import .docx / .txt')}</span>
               </button>
               <button
                 type="button"
@@ -713,7 +743,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'حفظ المسودة' : 'Brouillon'}</span>
+                <span>{pickLang(lang, 'حفظ المسودة', 'Brouillon', 'Save draft')}</span>
               </button>
             </div>
           </div>
@@ -739,7 +769,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               onClick={() => execWordCmd('formatBlock', 'P')}
               className="min-h-[36px] rounded-lg px-2.5 text-xs font-semibold text-slate-700 hover:bg-white dark:text-slate-200 dark:hover:bg-slate-800"
             >
-              {lang === 'ar' ? 'عادي' : 'Normal'}
+              {pickLang(lang, 'عادي', 'Normal', 'Normal')}
             </button>
             <span className="mx-1 h-5 w-px bg-slate-300 dark:bg-slate-700" />
             <button
@@ -837,7 +867,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl bg-sky-700 px-4 text-xs font-semibold text-white hover:bg-sky-800 disabled:opacity-60"
             >
               <Download className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تصدير .docx حقيقي' : 'Exporter .docx'}</span>
+              <span>{pickLang(lang, 'تصدير .docx حقيقي', 'Exporter .docx', 'Export .docx')}</span>
             </button>
             <button
               type="button"
@@ -846,7 +876,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Download className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تصدير PDF' : 'Exporter PDF'}</span>
+              <span>{pickLang(lang, 'تصدير PDF', 'Exporter PDF', 'Export PDF')}</span>
             </button>
             <button
               type="button"
@@ -855,7 +885,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
             >
               <FolderPlus className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'حفظ .docx في الخزنة' : 'Sauver .docx dans coffre'}</span>
+              <span>{pickLang(lang, 'حفظ .docx في الخزنة', 'Sauver .docx dans coffre', 'Save .docx to vault')}</span>
             </button>
             <button
               type="button"
@@ -864,7 +894,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl border border-teal-200 bg-teal-50 px-4 text-xs font-semibold text-teal-800 hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-200"
             >
               <FolderPlus className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'حفظ PDF في الخزنة' : 'Sauver PDF dans coffre'}</span>
+              <span>{pickLang(lang, 'حفظ PDF في الخزنة', 'Sauver PDF dans coffre', 'Save PDF to vault')}</span>
             </button>
           </div>
         </section>
@@ -878,7 +908,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               type="text"
               value={excelTitle}
               onChange={(e) => setExcelTitle(e.target.value)}
-              placeholder={lang === 'ar' ? 'اسم الجدول...' : 'Nom du tableau...'}
+              placeholder={pickLang(lang, 'اسم الجدول...', 'Nom du tableau...', 'Spreadsheet name...')}
               className="min-h-[42px] min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
             <div className="flex flex-wrap gap-2">
@@ -895,7 +925,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Upload className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                <span>{lang === 'ar' ? 'استيراد .xlsx / .csv' : 'Importer .xlsx / .csv'}</span>
+                <span>{pickLang(lang, 'استيراد .xlsx / .csv', 'Importer .xlsx / .csv', 'Import .xlsx / .csv')}</span>
               </button>
               <button
                 type="button"
@@ -903,7 +933,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>{lang === 'ar' ? 'حفظ المسودة' : 'Brouillon'}</span>
+                <span>{pickLang(lang, 'حفظ المسودة', 'Brouillon', 'Save draft')}</span>
               </button>
             </div>
           </div>
@@ -951,14 +981,14 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Rows className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? '+ صف' : '+ Ligne'}</span>
+                  <span>{pickLang(lang, '+ صف', '+ Ligne', '+ Row')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={removeSelectedRow}
                   className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800"
                 >
-                  <span>{lang === 'ar' ? '- صف' : '- Ligne'}</span>
+                  <span>{pickLang(lang, '- صف', '- Ligne', '- Row')}</span>
                 </button>
                 <button
                   type="button"
@@ -966,14 +996,14 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Columns className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? '+ عمود' : '+ Col.'}</span>
+                  <span>{pickLang(lang, '+ عمود', '+ Col.', '+ Col')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={removeSelectedCol}
                   className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900 dark:bg-slate-800"
                 >
-                  <span>{lang === 'ar' ? '- عمود' : '- Col.'}</span>
+                  <span>{pickLang(lang, '- عمود', '- Col.', '- Col')}</span>
                 </button>
               </div>
             </div>
@@ -1042,7 +1072,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
             >
               <Download className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تصدير .xlsx' : 'Exporter .xlsx'}</span>
+              <span>{pickLang(lang, 'تصدير .xlsx', 'Exporter .xlsx', 'Export .xlsx')}</span>
             </button>
             <button
               type="button"
@@ -1051,7 +1081,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Download className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تصدير .csv' : 'Exporter .csv'}</span>
+              <span>{pickLang(lang, 'تصدير .csv', 'Exporter .csv', 'Export .csv')}</span>
             </button>
             <button
               type="button"
@@ -1060,7 +1090,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
               <Download className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'تصدير PDF' : 'Exporter PDF'}</span>
+              <span>{pickLang(lang, 'تصدير PDF', 'Exporter PDF', 'Export PDF')}</span>
             </button>
             <button
               type="button"
@@ -1069,7 +1099,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               className="inline-flex min-h-[42px] items-center gap-2 whitespace-nowrap rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
             >
               <FolderPlus className="h-4 w-4" />
-              <span>{lang === 'ar' ? 'حفظ .xlsx في الخزنة' : 'Sauver .xlsx dans coffre'}</span>
+              <span>{pickLang(lang, 'حفظ .xlsx في الخزنة', 'Sauver .xlsx dans coffre', 'Save .xlsx to vault')}</span>
             </button>
           </div>
         </section>
@@ -1084,7 +1114,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 type="text"
                 value={pdfTitle}
                 onChange={(e) => setPdfTitle(e.target.value)}
-                placeholder={lang === 'ar' ? 'اسم ملف PDF...' : 'Nom du PDF...'}
+                placeholder={pickLang(lang, 'اسم ملف PDF...', 'Nom du PDF...', 'PDF filename...')}
                 className="min-h-[42px] min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
               <div className="flex flex-wrap gap-2">
@@ -1101,7 +1131,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Upload className="h-3.5 w-3.5 text-rose-700 dark:text-rose-400" />
-                  <span>{lang === 'ar' ? 'فتح PDF من الجهاز' : 'Ouvrir un PDF'}</span>
+                  <span>{pickLang(lang, 'فتح PDF من الجهاز', 'Ouvrir un PDF', 'Open PDF')}</span>
                 </button>
                 {vaultPdfDocs.length > 0 && (
                   <select
@@ -1110,7 +1140,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                     className="min-h-[40px] max-w-[210px] rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                   >
                     <option value="">
-                      {lang === 'ar' ? 'أو افتح PDF من الخزنة...' : 'Ou PDF du coffre...'}
+                      {pickLang(lang, 'أو افتح PDF من الخزنة...', 'Ou PDF du coffre...', 'Or open PDF from vault...')}
                     </option>
                     {vaultPdfDocs.map((d) => (
                       <option key={d.id} value={d.id}>
@@ -1125,7 +1155,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? 'حفظ المسودة' : 'Brouillon'}</span>
+                  <span>{pickLang(lang, 'حفظ المسودة', 'Brouillon', 'Save draft')}</span>
                 </button>
               </div>
             </div>
@@ -1144,7 +1174,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                         : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
                     }`}
                   >
-                    {lang === 'ar' ? `صفحة ${idx + 1}` : `Page ${idx + 1}`}
+                    {pickLang(lang, `صفحة ${idx + 1}`, `Page ${idx + 1}`, `Page ${idx + 1}`)}
                   </button>
                 ))}
                 <button
@@ -1156,7 +1186,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? 'صفحة جديدة' : 'Page'}</span>
+                  <span>{pickLang(lang, 'صفحة جديدة', 'Page', 'Add page')}</span>
                 </button>
               </div>
 
@@ -1178,7 +1208,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                     className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-200 px-2.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>{lang === 'ar' ? 'حذف الصفحة' : 'Suppr.'}</span>
+                    <span>{pickLang(lang, 'حذف الصفحة', 'Suppr.', 'Remove')}</span>
                   </button>
                 )}
               </div>
@@ -1194,11 +1224,12 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   prev.map((pg, idx) => (idx === activePdfPageIdx ? nextText : pg))
                 );
               }}
-              placeholder={
-                lang === 'ar'
-                  ? 'محتوى الصفحة القابل للتعديل...'
-                  : 'Contenu de la page modifiable...'
-              }
+              placeholder={pickLang(
+                lang,
+                'محتوى الصفحة القابل للتعديل...',
+                'Contenu de la page modifiable...',
+                'Editable page content...'
+              )}
               className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-sm leading-relaxed text-slate-900 outline-none focus:border-teal-700 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
           </section>
@@ -1209,9 +1240,12 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               <div className="flex items-center gap-2">
                 <PenTool className="h-4 w-4 text-teal-700 dark:text-teal-400" />
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                  {lang === 'ar'
-                    ? 'التوقيع الرقمي والختم على آخر صفحة'
-                    : 'Signature numérique sur la dernière page'}
+                  {pickLang(
+                    lang,
+                    'التوقيع الرقمي والختم على آخر صفحة',
+                    'Signature numérique sur la dernière page',
+                    'Digital signature on last page'
+                  )}
                 </h3>
               </div>
               <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -1221,13 +1255,13 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   onChange={(e) => setIncludeSignature(e.target.checked)}
                   className="h-4 w-4 rounded accent-teal-700"
                 />
-                <span>{lang === 'ar' ? 'إدراج التوقيع في PDF' : 'Inclure signature'}</span>
+                <span>{pickLang(lang, 'إدراج التوقيع في PDF', 'Inclure signature', 'Include signature')}</span>
               </label>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                <span>{lang === 'ar' ? 'اسم الموقّع' : 'Nom du signataire'}</span>
+                <span>{pickLang(lang, 'اسم الموقّع', 'Nom du signataire', 'Signer name')}</span>
                 <input
                   type="text"
                   value={signerName}
@@ -1238,9 +1272,9 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               <div className="flex items-end justify-between gap-2">
                 <div className="flex items-center gap-2">
                   {[
-                    { c: '#0F172A', label: 'أسود' },
-                    { c: '#1D4ED8', label: 'أزرق' },
-                    { c: '#0F766E', label: 'أخضر' },
+                    { c: '#0F172A', label: pickLang(lang, 'أسود', 'Noir', 'Black') },
+                    { c: '#1D4ED8', label: pickLang(lang, 'أزرق', 'Bleu', 'Blue') },
+                    { c: '#0F766E', label: pickLang(lang, 'أخضر', 'Vert', 'Green') },
                   ].map((pen) => (
                     <button
                       key={pen.c}
@@ -1260,7 +1294,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                   className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
                 >
                   <Eraser className="h-3.5 w-3.5" />
-                  <span>{lang === 'ar' ? 'مسح التوقيع' : 'Effacer'}</span>
+                  <span>{pickLang(lang, 'مسح التوقيع', 'Effacer', 'Clear')}</span>
                 </button>
               </div>
             </div>
@@ -1282,17 +1316,23 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-4 w-4 text-teal-700 dark:text-teal-400" />
                 {deviceFingerprint
-                  ? lang === 'ar'
-                    ? `بصمة الجهاز الموقّعة: ${deviceFingerprint}`
-                    : `Empreinte appareil : ${deviceFingerprint}`
-                  : lang === 'ar'
-                    ? 'ارسم توقيعك بالإصبع أو الفأرة في المساحة البيضاء أعلاه.'
-                    : 'Dessinez votre signature ci-dessus.'}
+                  ? pickLang(
+                      lang,
+                      `بصمة الجهاز الموقّعة: ${deviceFingerprint}`,
+                      `Empreinte appareil : ${deviceFingerprint}`,
+                      `Device fingerprint: ${deviceFingerprint}`
+                    )
+                  : pickLang(
+                      lang,
+                      'ارسم توقيعك بالإصبع أو الفأرة في المساحة البيضاء أعلاه.',
+                      'Dessinez votre signature ci-dessus.',
+                      'Draw your signature in the box above.'
+                    )}
               </span>
               {signatureDataUrl && (
                 <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
                   <Check className="h-3.5 w-3.5" />
-                  {lang === 'ar' ? 'التوقيع جاهز' : 'Signature prête'}
+                  {pickLang(lang, 'التوقيع جاهز', 'Signature prête', 'Signature ready')}
                 </span>
               )}
             </div>
@@ -1306,9 +1346,12 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
               >
                 <FolderPlus className="h-4 w-4" />
                 <span>
-                  {lang === 'ar'
-                    ? `حفظ PDF (${pdfPages.length} ص) في الخزنة`
-                    : `Enregistrer PDF (${pdfPages.length} p.) dans coffre`}
+                  {pickLang(
+                    lang,
+                    `حفظ PDF (${pdfPages.length} ص) في الخزنة`,
+                    `Enregistrer PDF (${pdfPages.length} p.) dans coffre`,
+                    `Save PDF (${pdfPages.length} p.) to vault`
+                  )}
                 </span>
               </button>
               <button
@@ -1318,7 +1361,7 @@ export const DocumentEditorStudio: React.FC<DocumentEditorStudioProps> = ({
                 className="inline-flex min-h-[44px] items-center gap-2 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Download className="h-4 w-4" />
-                <span>{lang === 'ar' ? 'تنزيل PDF موقّع' : 'Télécharger PDF signé'}</span>
+                <span>{pickLang(lang, 'تنزيل PDF موقّع', 'Télécharger PDF signé', 'Download signed PDF')}</span>
               </button>
             </div>
           </section>

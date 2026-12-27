@@ -1,6 +1,6 @@
 {
-  "name": "خزنة وثائقي — MyDoc Vault",
-  "description": "خزنة وثائق شخصية في ذاكرة الهاتف لحفظ شهادات الصحة ولاكاف والبنك والسيارة والسفر مع روابط سريعة للتطبيقات.",
+  "name": "My Document",
+  "description": "تطبيق My Document لحفظ وإدارة الوثائق الشخصية بأمان تام.",
   "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
