@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128;
+    }
+
+    // User profile doc
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.storageMode in ['phone', 'cloud', 'both'];
+      allow delete: if isOwner(userId);
+
+      // Folders subcollection
+      match /folders/{folderId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidId(folderId)
+          && request.resource.data.userId == userId
+          && request.resource.data.nameAr is string
+          && request.resource.data.nameAr.size() <= 128
+          && request.resource.data.nameFr is string
+          && request.resource.data.nameFr.size() <= 128
+          && request.resource.data.space in ['personal', 'pro'];
+        allow delete: if isOwner(userId);
+      }
+
+      // Documents subcollection
+      match /documents/{docId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId)
+          && isValidId(docId)
+          && request.resource.data.userId == userId
+          && request.resource.data.title is string
+          && request.resource.data.title.size() <= 256
+          && request.resource.data.storageLocation in ['phone', 'cloud', 'both'];
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}
