@@ -10,6 +10,7 @@ import {
   EyeOff,
   Fingerprint,
   Globe,
+  Grid3x3,
   KeyRound,
   Layers,
   Lock,
@@ -20,6 +21,7 @@ import {
   QrCode,
   Save,
   ShieldCheck,
+  SlidersHorizontal,
   Smartphone,
   Trash2,
   Upload,
@@ -35,23 +37,29 @@ import {
   registerBiometricPasskey,
 } from '../lib/proSecurity';
 import { BarcodePassCard } from './BarcodePassCard';
+import { PatternLockPad } from './PatternLockPad';
 import {
   GUARD_PIN_UPDATED_EVENT,
   GuardConfig,
   hasRegisteredPersonalPin,
   loadGuardConfig,
+  loadSavedPattern,
   PinSymbolOrder,
   saveGuardConfig,
   savePersonalPinFromProfile,
+  verifyGuardPattern,
   verifyPersonalPin,
   writeSessionUnlockProof,
 } from '../utils/smartGuardPin';
 
-type ProtectionChoice = 'guard_code' | 'guard_biometric' | 'app_code_only';
+type ProtectionChoice = 'guard_code' | 'guard_biometric' | 'app_code_only' | 'guard_manual';
 
 function detectProtectionChoice(cfg: GuardConfig): ProtectionChoice | null {
   if (!cfg.enabled) return null;
   if (cfg.mode === 'seniors') return 'guard_biometric';
+  if (!cfg.requirePersonalPin && !cfg.requirePostalCode && !cfg.requirePhoneLast3 && !cfg.requireInstantCode) {
+    return 'guard_manual';
+  }
   const onlyPin =
     cfg.requirePersonalPin !== false &&
     cfg.requirePostalCode === false &&
@@ -195,6 +203,11 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
     detectProtectionChoice(loadGuardConfig())
   );
   const [switchingProtection, setSwitchingProtection] = useState(false);
+  const [pendingSwitchChoice, setPendingSwitchChoice] = useState<ProtectionChoice | null>(null);
+  const [switchPinDigits, setSwitchPinDigits] = useState('');
+  const [switchPinOrder, setSwitchPinOrder] = useState<PinSymbolOrder>('at_hash');
+  const [showSwitchPin, setShowSwitchPin] = useState(false);
+  const [switchVerifyError, setSwitchVerifyError] = useState('');
   const [extraSecurityOpen, setExtraSecurityOpen] = useState(false);
   const [vaultPinInput, setVaultPinInput] = useState('');
   const [busyVaultPin, setBusyVaultPin] = useState(false);
@@ -216,8 +229,7 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
     setProtectionChoice(detectProtectionChoice(latest));
   }, [profile]);
 
-  const handleSelectProtection = async (choice: ProtectionChoice) => {
-    if (switchingProtection) return;
+  const applyProtectionChoice = async (choice: ProtectionChoice) => {
     setSwitchingProtection(true);
     try {
       const current = loadGuardConfig();
@@ -269,7 +281,7 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
             try {
               credId = await registerBiometricPasskey('MyDoc Vault');
             } catch {
-              // Optional fallback: still activate Mode Senior with easy keep-open access
+              // Optional fallback: still activate Pattern lock mode
             }
           }
         }
@@ -293,15 +305,37 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
           'ok',
           pickLang(
             lang,
-            credId
-              ? 'تم تفعيل مود سينيور (مع البصمة والفتح الدائم)'
-              : 'تم تفعيل مود سينيور (فتح مريح دائم بدون تكرار القفل)',
-            credId
-              ? 'Mode Senior activé (biométrie + ouverture continue)'
-              : 'Mode Senior activé (ouverture continue sans verrouillage répétitif)',
-            credId
-              ? 'Senior Mode active (biometrics + keep open)'
-              : 'Senior Mode active (keep open without repetitive locks)'
+            'تم تفعيل نمط القفل (Schéma / Pattern)',
+            'Schéma de verrouillage (Pattern) activé',
+            'Lock Pattern mode activated'
+          )
+        );
+        return;
+      }
+
+      if (choice === 'guard_manual') {
+        const next: GuardConfig = {
+          ...current,
+          enabled: true,
+          mode: 'young',
+          unlockPersistence: 'keep_open',
+          requirePersonalPin: false,
+          requirePostalCode: false,
+          requirePhoneLast3: false,
+          requireInstantCode: false,
+          requireSlider: true,
+        };
+        saveGuardConfig(next, 'MyDoc Vault');
+        writeSessionUnlockProof(next);
+        window.dispatchEvent(new CustomEvent(GUARD_PIN_UPDATED_EVENT));
+        setProtectionChoice('guard_manual');
+        onNotify?.(
+          'ok',
+          pickLang(
+            lang,
+            'تم تفعيل الفتح اليدوي (بدون كودات إجبارية)',
+            'Ouverture manuelle activée',
+            'Manual unlock mode active'
           )
         );
         return;
@@ -335,6 +369,64 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
     } finally {
       setSwitchingProtection(false);
     }
+  };
+
+  const handleSelectProtection = async (choice: ProtectionChoice) => {
+    if (switchingProtection) return;
+    const current = loadGuardConfig();
+    const currentChoice = detectProtectionChoice(current);
+
+    if (current.enabled && currentChoice && currentChoice !== choice) {
+      const needsPattern = current.mode === 'seniors' && Boolean(loadSavedPattern());
+      const needsPin = current.mode !== 'seniors' && hasRegisteredPersonalPin(current);
+      if (needsPattern || needsPin) {
+        setSwitchPinDigits('');
+        setSwitchVerifyError('');
+        setPendingSwitchChoice(choice);
+        return;
+      }
+    }
+
+    setPendingSwitchChoice(null);
+    await applyProtectionChoice(choice);
+  };
+
+  const handleConfirmSwitchWithPin = async () => {
+    if (!pendingSwitchChoice) return;
+    if (!/^\d{4}$/.test(switchPinDigits)) {
+      setSwitchVerifyError(
+        pickLang(
+          lang,
+          'أدخل 4 أرقام للكود المستخدم حالياً.',
+          'Saisissez les 4 chiffres du code actif.',
+          'Enter the 4 digits of your active code.'
+        )
+      );
+      return;
+    }
+    const current = loadGuardConfig();
+    const ok = await verifyPersonalPin({
+      digits4: switchPinDigits,
+      order: switchPinOrder,
+      email: form.email || current.pinScopeEmail,
+      phone: current.phone || form.phone,
+    });
+    if (!ok) {
+      setSwitchVerifyError(
+        pickLang(
+          lang,
+          'الكود المستخدم حالياً غير صحيح.',
+          'Le code actif saisi est incorrect.',
+          'Active code is incorrect.'
+        )
+      );
+      return;
+    }
+    const target = pendingSwitchChoice;
+    setPendingSwitchChoice(null);
+    setSwitchPinDigits('');
+    setSwitchVerifyError('');
+    await applyProtectionChoice(target);
   };
 
   const handleSaveVaultPin = async () => {
@@ -1031,40 +1123,51 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {(
               [
                 {
                   id: 'guard_code' as ProtectionChoice,
                   icon: ShieldCheck,
-                  title: pickLang(lang, 'مود جينيور', 'Mode Junior', 'Junior Mode'),
+                  title: pickLang(lang, 'حارس الكودات', 'Garde par codes', 'Code Guard'),
                   desc: pickLang(
                     lang,
-                    'الحارس بالكود + قفل زمني كل 10 دقائق',
-                    'Garde par codes + verrouillage 10 min',
-                    'Code guard + 10-min timed lock'
+                    'حماية شاملة بكودات التحقق المتعددة',
+                    'Protection par codes multiples',
+                    'Multi-code protection'
                   ),
                 },
                 {
                   id: 'guard_biometric' as ProtectionChoice,
-                  icon: Fingerprint,
-                  title: pickLang(lang, 'مود سينيور', 'Mode Senior', 'Senior Mode'),
+                  icon: Grid3x3,
+                  title: pickLang(lang, 'نمط القفل (Schéma)', 'Schéma de verrouillage', 'Lock Pattern'),
                   desc: pickLang(
                     lang,
-                    'بالبصمة وفتح دائم مريح دون تكرار القفل',
-                    'Biométrie & ouverture continue facile',
-                    'Biometrics & easy keep-open access'
+                    'الفتح برسم نمط القفل على شبكة 3×3 نقاط',
+                    'Déverrouillage par schéma (Pattern 3×3)',
+                    'Unlock by drawing a 3x3 pattern'
                   ),
                 },
                 {
                   id: 'app_code_only' as ProtectionChoice,
                   icon: KeyRound,
-                  title: pickLang(lang, 'مود كود التطبيق', 'Mode Code App', 'App Code Mode'),
+                  title: pickLang(lang, 'حارس الكود التقليدي', 'Code Traditionnel', 'Traditional Code'),
                   desc: pickLang(
                     lang,
-                    'كودك الشخصي (@••••#) فقط دون شروط أخرى',
-                    'Code personnel (@••••#) uniquement',
-                    'Personal code (@••••#) only'
+                    'كود التطبيق البسيط والمباشر (@••••#)',
+                    'Code personnel simple (@••••#)',
+                    'Simple personal code (@••••#)'
+                  ),
+                },
+                {
+                  id: 'guard_manual' as ProtectionChoice,
+                  icon: SlidersHorizontal,
+                  title: pickLang(lang, 'الفتح اليدوي', 'Ouverture manuelle', 'Manual Unlock'),
+                  desc: pickLang(
+                    lang,
+                    'الفتح بلمسة واحدة دون كودات إجبارية مع السحب',
+                    'Ouverture en un clic avec glissement',
+                    'One-tap unlock with slider'
                   ),
                 },
               ] as const
@@ -1104,6 +1207,159 @@ export const AccountProfileForm: React.FC<AccountProfileFormProps> = ({
               );
             })}
           </div>
+
+          {pendingSwitchChoice && (() => {
+            const activeCfg = loadGuardConfig();
+            const isPatternActive = activeCfg.mode === 'seniors' && Boolean(loadSavedPattern());
+            return (
+              <div className="mt-3 space-y-3 rounded-2xl border border-amber-400/50 bg-[#0d1829] p-4 text-white shadow-lg">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-amber-200">
+                      {pickLang(
+                        lang,
+                        'تأكيد تغيير نوع الحارس',
+                        'Confirmer le changement de protection',
+                        'Confirm protection mode change'
+                      )}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-300">
+                      {isPatternActive
+                        ? pickLang(
+                            lang,
+                            'ارسم نمط القفل (Schéma) المستخدم حالياً لتأكيد التغيير.',
+                            'Dessinez votre schéma actif pour confirmer le changement.',
+                            'Draw your active pattern to confirm the change.'
+                          )
+                        : pickLang(
+                            lang,
+                            'أدخل الكود المستخدم حالياً لتأكيد التغيير.',
+                            'Saisissez votre code actif pour confirmer le changement.',
+                            'Enter your active code to confirm the change.'
+                          )}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingSwitchChoice(null);
+                      setSwitchPinDigits('');
+                      setSwitchVerifyError('');
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white"
+                    aria-label={pickLang(lang, 'إلغاء', 'Annuler', 'Cancel')}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {isPatternActive ? (
+                  <PatternLockPad
+                    mode="verify"
+                    lang={lang}
+                    savedPattern={loadSavedPattern()}
+                    error={switchVerifyError}
+                    onClearError={() => setSwitchVerifyError('')}
+                    onComplete={async (patternStr) => {
+                      if (verifyGuardPattern(patternStr)) {
+                        const target = pendingSwitchChoice;
+                        setPendingSwitchChoice(null);
+                        setSwitchVerifyError('');
+                        await applyProtectionChoice(target);
+                      } else {
+                        setSwitchVerifyError(
+                          pickLang(
+                            lang,
+                            'نمط القفل المستخدم غير صحيح.',
+                            'Le schéma actif est incorrect.',
+                            'Active pattern is incorrect.'
+                          )
+                        );
+                      }
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-2.5">
+                    <div dir="ltr" className="grid grid-cols-2 gap-2">
+                      {(
+                        [
+                          { id: 'at_hash' as PinSymbolOrder, label: '@  • • • •  #' },
+                          { id: 'hash_at' as PinSymbolOrder, label: '#  • • • •  @' },
+                        ] as const
+                      ).map((ord) => (
+                        <button
+                          key={ord.id}
+                          type="button"
+                          onClick={() => setSwitchPinOrder(ord.id)}
+                          className={`min-h-[38px] rounded-xl text-xs font-extrabold tracking-widest transition-colors ${
+                            switchPinOrder === ord.id
+                              ? 'bg-emerald-600 text-white'
+                              : 'border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {ord.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div
+                      dir="ltr"
+                      className="flex items-stretch overflow-hidden rounded-xl border border-slate-700 bg-slate-950"
+                    >
+                      <div className="flex w-10 shrink-0 items-center justify-center border-r border-slate-800 text-sm font-black text-amber-400">
+                        {switchPinOrder === 'at_hash' ? '@' : '#'}
+                      </div>
+                      <input
+                        type={showSwitchPin ? 'text' : 'password'}
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={switchPinDigits}
+                        onChange={(e) => {
+                          setSwitchPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4));
+                          setSwitchVerifyError('');
+                        }}
+                        placeholder="• • • •"
+                        className="font-mono-nums min-h-[42px] min-w-0 flex-1 bg-transparent px-3 text-center text-base font-bold tracking-[0.4em] text-white placeholder:text-slate-500 outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSwitchPin((v) => !v)}
+                        className="flex w-10 shrink-0 items-center justify-center text-slate-400 hover:text-white"
+                      >
+                        {showSwitchPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                      <div className="flex w-10 shrink-0 items-center justify-center border-l border-slate-800 text-sm font-black text-amber-400">
+                        {switchPinOrder === 'at_hash' ? '#' : '@'}
+                      </div>
+                    </div>
+
+                    {switchVerifyError && (
+                      <p className="text-center text-xs font-bold text-rose-400">
+                        {switchVerifyError}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={switchingProtection}
+                      onClick={() => void handleConfirmSwitchWithPin()}
+                      className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                    >
+                      <Check className="h-4 w-4" />
+                      <span>
+                        {pickLang(
+                          lang,
+                          'تأكيد وتغيير نوع الحارس',
+                          'Confirmer et changer',
+                          'Confirm & switch mode'
+                        )}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Collapsible Extra Protection Options (PIN, Barcode/QR, Biometrics, GPS) */}

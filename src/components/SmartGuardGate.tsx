@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  Grid3x3,
   Hourglass,
   KeyRound,
   Lock,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import {
   clearSessionUnlockProof,
+  CONFIRM_DISABLE_GUARD_EVENT,
   extractPostalDigits,
   GUARD_PIN_UPDATED_EVENT,
   GuardConfig,
@@ -33,11 +35,13 @@ import {
   isAppGuardTampered,
   isGuardConfigTampered,
   loadGuardConfig,
+  loadSavedPattern,
   LOCK_SMART_GUARD_NOW_EVENT,
   OPEN_PROFILE_EVENT,
   OPEN_SMART_GUARD_SETTINGS_EVENT,
   PinSymbolOrder,
   saveGuardConfig,
+  saveGuardPattern,
   savePersonalPinFromProfile,
   STORAGE_APP_SEAL_KEY,
   STORAGE_CONFIG_KEY,
@@ -46,6 +50,7 @@ import {
   STORAGE_UNLOCKED_KEY,
   TimeoutSeconds,
   UnlockPersistenceMode,
+  verifyGuardPattern,
   verifyPersonalPin,
   writeAppGuardSeal,
   writeSessionUnlockProof,
@@ -60,6 +65,7 @@ import {
 import { pickLang } from '../lib/i18n';
 import { VaultLanguage } from '../types/vault';
 import { LanguageDualSelector } from './LanguageDualSelector';
+import { PatternLockPad } from './PatternLockPad';
 
 export interface SmartGuardGateProps {
   lang: GuardLang;
@@ -145,6 +151,8 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
   // Multi-step modal matching the 3 Phone Guard screenshots
   const [modalOpen, setModalOpen] = useState(false);
   const [modalStep, setModalStep] = useState<ModalStep>('prompt');
+  const [pendingAction, setPendingAction] = useState<'unlock' | 'disable_guard' | null>(null);
+  const [patternSettingMode, setPatternSettingMode] = useState(false);
 
   // Floating dock minimize / expand state (persisted in localStorage)
   const [dockMinimized, setDockMinimized] = useState<boolean>(() => {
@@ -258,12 +266,19 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
       'Configure lock and verification codes'
     ),
     skipTitle: pickLang(effectiveLang, 'عدم استخدام الحارس', 'Ne pas utiliser le garde', 'Do not use Guard'),
-    skipSub: pickLang(
-      effectiveLang,
-      'إبقاء التطبيق مفتوحاً بدون قفل',
-      'Garder l’application libre sans verrouillage',
-      'Keep the app open without locking'
-    ),
+    skipSub: cfg.enabled
+      ? pickLang(
+          effectiveLang,
+          'يتطلب إدخال الكود أو رسم النمط لتعطيل الحارس',
+          'Code ou schéma requis pour désactiver la garde',
+          'Code or pattern required to disable Guard'
+        )
+      : pickLang(
+          effectiveLang,
+          'إبقاء التطبيق مفتوحاً بدون قفل',
+          'Garder l’application libre sans verrouillage',
+          'Keep the app open without locking'
+        ),
     lock2min: pickLang(
       effectiveLang,
       'فتح مؤقت (10 دقائق)',
@@ -332,12 +347,24 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
       'Codes + ouverture temporaire 10 min',
       'Verification codes + 10 min timed lock'
     ),
-    modeSeniors: pickLang(effectiveLang, 'وضع كبار السن', 'Mode seniors', 'Seniors mode'),
+    modeSeniors: pickLang(effectiveLang, 'نمط القفل (Schéma)', 'Schéma de verrouillage', 'Lock Pattern'),
     modeSeniorsSub: pickLang(
       effectiveLang,
-      'يفتح بدون غلق تلقائي (بصمة + خط كبير)',
-      'Ouvert sans fermeture auto (empreinte)',
-      'Stays open without auto-lock (biometric)'
+      'الفتح برسم نمط القفل (نقاط 3×3)',
+      'Dessiner un schéma sur 9 points',
+      'Draw 3x3 pattern to unlock'
+    ),
+    modeAppCode: pickLang(
+      effectiveLang,
+      'كود التطبيق الرباعي',
+      'Code à 4 chiffres',
+      '4-Digit PIN'
+    ),
+    modeAppCodeSub: pickLang(
+      effectiveLang,
+      'الفتح بكود التطبيق الشخصي (@••••#)',
+      'Ouverture par code personnel (@••••#)',
+      'Unlock with personal code (@••••#)'
     ),
     last3Phone: pickLang(
       effectiveLang,
@@ -486,6 +513,7 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
     }
     clearSessionUnlockProof();
     resetVerifyInputs(true);
+    setPendingAction(null);
     setModalOpen(false);
     setUnlocked(false);
   }, [appName, effectiveLang, resetVerifyInputs]);
@@ -494,21 +522,34 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
     const onOpenSettings = () => {
       const latest = loadGuardConfig();
       setSetupMsg(null);
+      setPendingAction(null);
       setModalStep(latest.enabled ? 'setup' : 'prompt');
       setModalOpen(true);
     };
     const onLockNow = () => triggerLockAppNow();
     const onPinUpdated = () => reloadGuard();
+    const onConfirmDisable = () => {
+      const latest = loadGuardConfig();
+      if (!latest.enabled) return;
+      setPendingAction('disable_guard');
+      setPatternSettingMode(false);
+      setUnlockError('');
+      resetVerifyInputs(true);
+      setModalStep('verify');
+      setModalOpen(true);
+    };
 
     window.addEventListener(OPEN_SMART_GUARD_SETTINGS_EVENT, onOpenSettings);
     window.addEventListener(LOCK_SMART_GUARD_NOW_EVENT, onLockNow);
     window.addEventListener(GUARD_PIN_UPDATED_EVENT, onPinUpdated);
+    window.addEventListener(CONFIRM_DISABLE_GUARD_EVENT, onConfirmDisable);
     return () => {
       window.removeEventListener(OPEN_SMART_GUARD_SETTINGS_EVENT, onOpenSettings);
       window.removeEventListener(LOCK_SMART_GUARD_NOW_EVENT, onLockNow);
       window.removeEventListener(GUARD_PIN_UPDATED_EVENT, onPinUpdated);
+      window.removeEventListener(CONFIRM_DISABLE_GUARD_EVENT, onConfirmDisable);
     };
-  }, [reloadGuard, triggerLockAppNow]);
+  }, [reloadGuard, triggerLockAppNow, resetVerifyInputs]);
 
   // Countdown for failed-attempt lockout
   useEffect(() => {
@@ -634,6 +675,33 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
   };
 
   const completeUnlock = (latestCfg: GuardConfig) => {
+    if (pendingAction === 'disable_guard') {
+      const disabledCfg: GuardConfig = {
+        ...latestCfg,
+        enabled: false,
+        failedAttempts: 0,
+        lockoutUntil: 0,
+        recoveryRequired: false,
+      };
+      saveGuardConfig(disabledCfg, appName);
+      clearSessionUnlockProof();
+      try {
+        localStorage.removeItem(STORAGE_MANUAL_LOCK_KEY);
+      } catch {
+        // ignore
+      }
+      sessionStorage.removeItem(STORAGE_LOCK_DEADLINE_KEY);
+      setCfg(disabledCfg);
+      setTampered(false);
+      setPendingAction(null);
+      setGoogleConfirmedInRecovery(false);
+      resetVerifyInputs(false);
+      setUnlocked(true);
+      setModalOpen(false);
+      window.dispatchEvent(new CustomEvent(GUARD_PIN_UPDATED_EVENT));
+      return;
+    }
+
     const resetCfg: GuardConfig = {
       ...latestCfg,
       failedAttempts: 0,
@@ -654,6 +722,7 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
     }
     setCfg(resetCfg);
     setTampered(false);
+    setPendingAction(null);
     setGoogleConfirmedInRecovery(false);
     resetVerifyInputs(false);
     setUnlocked(true);
@@ -1034,13 +1103,44 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
     }
   };
 
-  const handleChooseGuardMode = async (mode: GuardMode) => {
+  const handleChooseGuardMode = async (mode: GuardMode | 'app_pin') => {
     setSetupMsg(null);
     const cleanPhone = draftPhone.trim() || cfg.phone || userPhone;
     const cleanPostal =
       draftPostal.replace(/\D/g, '') ||
       cfg.postalCode ||
       extractPostalDigits(postalCode, postalAddress);
+
+    if (mode === 'app_pin') {
+      if (!hasRegisteredPersonalPin(cfg)) {
+        setSetupMsg({
+          type: 'err',
+          text: pickLang(
+            effectiveLang,
+            'احفظ أولاً كود التطبيق الشخصي (4 أرقام) من زر «تسجيل الرمز في حسابي» بالأعلى لتفعيل حارس كود التطبيق.',
+            'Enregistrez d’abord votre code personnel (4 chiffres) via le bouton ci-dessus pour activer ce mode.',
+            'Please save your 4-digit personal code first using the button above to activate this mode.'
+          ),
+        });
+        return;
+      }
+      const updated = updateCfg({
+        mode: 'young',
+        enabled: true,
+        unlockPersistence: cfg.unlockPersistence || 'lock_2min',
+        requirePersonalPin: true,
+        requirePostalCode: false,
+        requirePhoneLast3: false,
+        requireInstantCode: false,
+        requireSlider: cfg.requireSlider !== false,
+        phone: cleanPhone,
+        postalCode: cleanPostal,
+      });
+      setCfg(updated);
+      resetVerifyInputs(true);
+      setModalStep('verify');
+      return;
+    }
 
     let biometricCredId = cfg.biometricCredId;
     if (mode === 'seniors' && bioSupported && !biometricCredId) {
@@ -1062,6 +1162,11 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
       mode,
       enabled: mode === 'seniors' ? true : cfg.enabled,
       unlockPersistence: persistence,
+      requirePersonalPin: mode === 'young',
+      requirePostalCode: mode === 'young',
+      requirePhoneLast3: mode === 'young',
+      requireInstantCode: mode === 'young',
+      requireSlider: true,
       phone: cleanPhone,
       postalCode: cleanPostal,
       biometricCredId,
@@ -1069,7 +1174,11 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
     setCfg(updated);
 
     if (mode === 'seniors') {
-      completeUnlock(updated);
+      const saved = loadSavedPattern();
+      setPatternSettingMode(!saved);
+      setPendingAction(null);
+      resetVerifyInputs(true);
+      setModalStep('verify');
       return;
     }
 
@@ -1118,22 +1227,12 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
 
   const handleToggleEnabledDock = () => {
     if (cfg.enabled) {
-      const disabledCfg = updateCfg({
-        enabled: false,
-        failedAttempts: 0,
-        lockoutUntil: 0,
-        recoveryRequired: false,
-      });
-      clearSessionUnlockProof();
-      try {
-        localStorage.removeItem(STORAGE_MANUAL_LOCK_KEY);
-      } catch {
-        // ignore
-      }
-      setTampered(false);
-      setCfg(disabledCfg);
-      setUnlocked(true);
-      setModalOpen(false);
+      setPendingAction('disable_guard');
+      setPatternSettingMode(false);
+      setUnlockError('');
+      resetVerifyInputs(true);
+      setModalStep('verify');
+      setModalOpen(true);
       return;
     }
     setSetupMsg({
@@ -1281,7 +1380,10 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
       {showClose && (
         <button
           type="button"
-          onClick={() => setModalOpen(false)}
+          onClick={() => {
+            setPendingAction(null);
+            setModalOpen(false);
+          }}
           aria-label={pickLang(effectiveLang, 'إغلاق', 'Fermer', 'Close')}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 transition-colors hover:bg-slate-200"
         >
@@ -1518,213 +1620,39 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
           </div>
         )}
 
-        {/* Row 1: 3 last phone digits + Postal Code (individually optional) */}
-        {(needPhoneLast3 || needPostalCode) && (
-          <div className={`grid items-end gap-3 ${needPhoneLast3 && needPostalCode ? 'grid-cols-2' : 'grid-cols-1'}`}>
-            {needPhoneLast3 && (
-              <div>
-                <label className="mb-1.5 block text-[11px] font-semibold leading-snug text-slate-300">
-                  {copy.last3Phone}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={3}
-                  dir="ltr"
-                  value={verifyPhoneLast3}
-                  onChange={(e) =>
-                    setVerifyPhoneLast3(e.target.value.replace(/\D/g, '').slice(0, 3))
-                  }
-                  placeholder={expectedPhoneLast3.length === 3 ? '• • •' : '—'}
-                  className={`font-mono-nums w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center font-bold tracking-[0.35em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500 ${
-                    isSeniors ? 'min-h-[52px] text-lg' : 'min-h-[46px] text-base'
-                  }`}
-                />
-              </div>
-            )}
-
-            {needPostalCode && (
-              <div>
-                <label className="mb-1.5 block text-[11px] font-semibold leading-snug text-slate-300">
-                  {copy.postalLabel}
-                </label>
-                <input
-                  type="password"
-                  inputMode="numeric"
-                  maxLength={6}
-                  dir="ltr"
-                  value={verifyPostal}
-                  onChange={(e) =>
-                    setVerifyPostal(e.target.value.replace(/\D/g, '').slice(0, 6))
-                  }
-                  placeholder={expectedPostal.length >= 4 ? '• • • • •' : '—'}
-                  className={`font-mono-nums w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center font-bold tracking-[0.28em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500 ${
-                    isSeniors ? 'min-h-[52px] text-lg' : 'min-h-[46px] text-base'
-                  }`}
-                />
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Row 2: Live rotating 3-digit instant code + Entry box (optional) */}
-        {needInstantCode && (
-          <div className="grid grid-cols-2 gap-3">
+        {/* Confirmation banner when disabling the guard from app screen / dock */}
+        {pendingAction === 'disable_guard' && (
+          <div className="flex items-center gap-2.5 rounded-2xl border border-amber-500/40 bg-amber-950/70 p-3 text-xs font-bold text-amber-200">
+            <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400" />
             <div>
-              <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
-                {copy.instantCode}
-              </span>
-              <div
-                dir="ltr"
-                className={`flex items-center justify-between rounded-xl border border-slate-800 bg-[#07101f] px-3 ${
-                  isSeniors ? 'min-h-[52px]' : 'min-h-[46px]'
-                }`}
-              >
-                <span className="font-mono-nums text-base font-extrabold tracking-[0.22em] text-emerald-400">
-                  {liveInstantCode}
-                </span>
-                <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 tabular-nums">
-                  <Hourglass className="h-3.5 w-3.5" />
-                  <span>{instantSecondsLeft}s</span>
-                </span>
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1.5 block text-[11px] font-semibold text-slate-300">
-                {copy.instantCode}
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                maxLength={3}
-                dir="ltr"
-                value={verifyInstantInput}
-                onChange={(e) =>
-                  setVerifyInstantInput(e.target.value.replace(/\D/g, '').slice(0, 3))
-                }
-                placeholder="• • •"
-                className={`font-mono-nums w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center font-bold tracking-[0.35em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500 ${
-                  isSeniors ? 'min-h-[52px] text-lg' : 'min-h-[46px] text-base'
-                }`}
-              />
+              <p className="font-extrabold text-amber-100">
+                {pickLang(
+                  effectiveLang,
+                  'تأكيد تعطيل الحارس',
+                  'Confirmation de désactivation',
+                  'Confirm Guard Deactivation'
+                )}
+              </p>
+              <p className="text-[11px] font-medium text-amber-300">
+                {isSeniors
+                  ? pickLang(
+                      effectiveLang,
+                      'ارسم نمط القفل (Schéma) الحالي لتأكيد تعطيل الحارس.',
+                      'Dessinez votre schéma pour désactiver la garde.',
+                      'Draw your pattern to disable guard.'
+                    )
+                  : pickLang(
+                      effectiveLang,
+                      'أدخل الكود المستخدم حالياً لتأكيد تعطيل الحارس.',
+                      'Entrez votre code pour désactiver la garde.',
+                      'Enter your active code to disable guard.'
+                    )}
+              </p>
             </div>
           </div>
         )}
 
-        {/* Row 3: Personal PIN (@••••# / #••••@) with eye toggle (optional) */}
-        {needPersonalPin && (
-          <div className="space-y-2">
-            <span className="block text-[11px] font-semibold text-slate-300">
-              {copy.personalCodeVerify}
-            </span>
-
-            <div dir="ltr" className="grid grid-cols-2 gap-2.5">
-              {(
-                [
-                  { id: 'at_hash' as PinSymbolOrder, label: '@  • • • •  #' },
-                  { id: 'hash_at' as PinSymbolOrder, label: '#  • • • •  @' },
-                ] as const
-              ).map((ord) => (
-                <button
-                  key={ord.id}
-                  type="button"
-                  onClick={() => setPinOrder(ord.id)}
-                  className={`min-h-[42px] rounded-xl text-xs font-extrabold tracking-widest transition-colors ${
-                    pinOrder === ord.id
-                      ? 'bg-[#059669] text-white shadow-sm'
-                      : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
-                  }`}
-                >
-                  {ord.label}
-                </button>
-              ))}
-            </div>
-
-            <div
-              dir="ltr"
-              className="flex items-stretch overflow-hidden rounded-xl border border-slate-800 bg-[#07101f]"
-            >
-              <div className="flex w-11 shrink-0 items-center justify-center border-r border-slate-800 text-base font-black text-amber-400">
-                {activeSymStart}
-              </div>
-              <input
-                type={showVerifyPin ? 'text' : 'password'}
-                inputMode="numeric"
-                maxLength={4}
-                value={pinDigits}
-                onChange={(e) => setPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                placeholder="• • • •"
-                className={`font-mono-nums min-w-0 flex-1 bg-transparent px-3 text-center font-bold tracking-[0.45em] text-white placeholder:text-slate-500 outline-none ${
-                  isSeniors ? 'min-h-[52px] text-xl' : 'min-h-[46px] text-base'
-                }`}
-              />
-              <button
-                type="button"
-                onClick={() => setShowVerifyPin((prev) => !prev)}
-                aria-label={
-                  showVerifyPin
-                    ? pickLang(effectiveLang, 'إخفاء الرمز', 'Masquer', 'Hide')
-                    : pickLang(effectiveLang, 'إظهار الرمز', 'Afficher', 'Show')
-                }
-                className="flex w-10 shrink-0 items-center justify-center text-slate-400 hover:text-white"
-              >
-                {showVerifyPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-              <div className="flex w-11 shrink-0 items-center justify-center border-l border-slate-800 text-base font-black text-amber-400">
-                {activeSymEnd}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Helpful notice when all 4 code checks are turned off */}
-        {!needPhoneLast3 && !needPostalCode && !needInstantCode && !needPersonalPin && (
-          <div className="rounded-xl border border-slate-800 bg-[#07101f] px-3 py-2.5 text-center text-xs font-medium text-slate-300">
-            {pickLang(
-              effectiveLang,
-              'جميع الكودات اختيارياً معطّلة حالياً — افتح التطبيق مباشرة.',
-              'Tous les codes sont désactivés — déverrouillez directement.',
-              'All code checks are currently turned off — unlock directly.'
-            )}
-          </div>
-        )}
-
-        {/* Row 4: Persistence choice after unlock */}
-        <div className="space-y-2">
-          <span className="block text-[11px] font-semibold text-slate-300">
-            {copy.afterUnlock}
-          </span>
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={() => updateCfg({ unlockPersistence: 'keep_open' })}
-              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-                cfg.unlockPersistence !== 'lock_2min'
-                  ? 'bg-[#059669] text-white'
-                  : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
-              }`}
-            >
-              <LockOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{copy.keepOpen}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => updateCfg({ unlockPersistence: 'lock_2min' })}
-              className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
-                cfg.unlockPersistence === 'lock_2min'
-                  ? 'bg-[#059669] text-white'
-                  : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
-              }`}
-            >
-              <Timer className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">{copy.lock2min}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Inline Guard-of-the-Guard Crimson Lockout Banner (matches Screenshots 1 & 2) */}
+        {/* Inline Crimson Lockout Banner */}
         {lockoutSecondsLeft > 0 && (
           <div className="flex items-center gap-2.5 rounded-2xl border border-rose-500/40 bg-rose-950/75 px-3.5 py-2.5 text-xs font-bold text-rose-100">
             <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
@@ -1739,135 +1667,430 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
           </div>
         )}
 
-        {/* Row 5: Yellow Triangle Slide-to-Unlock Bar (or Direct Unlock Button when slider disabled) */}
-        {needSlider ? (
-          <div
-            ref={sliderTrackRef}
-            dir="ltr"
-            className={`relative flex h-[62px] w-full items-center overflow-hidden rounded-2xl border border-emerald-700/70 bg-[#07101f] p-1.5 select-none touch-none ${
-              lockoutSecondsLeft > 0 ? 'opacity-50' : ''
-            }`}
-          >
-            {/* Emerald trail following the yellow triangle from left to right */}
-            <div
-              className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-emerald-600/40 via-emerald-500/20 to-amber-400/20"
-              style={{
-                width: `${Math.round(sliderProgress * sliderMaxTravel + 62)}px`,
+        {isSeniors ? (
+          /* Schéma de verrouillage (3x3 Pattern Lock Mode) */
+          <div className="space-y-4">
+            <PatternLockPad
+              mode={patternSettingMode && pendingAction !== 'disable_guard' ? 'set' : 'verify'}
+              lang={effectiveLang}
+              savedPattern={loadSavedPattern()}
+              error={unlockError}
+              onClearError={() => setUnlockError('')}
+              onComplete={async (patternStr) => {
+                if (lockoutSecondsLeft > 0) return;
+                if (patternSettingMode && pendingAction !== 'disable_guard') {
+                  saveGuardPattern(patternStr);
+                  setPatternSettingMode(false);
+                  setUnlockError('');
+                  completeUnlock({ ...cfg, enabled: true });
+                  return;
+                }
+                const ok = verifyGuardPattern(patternStr);
+                if (ok) {
+                  const geoOk = await verifyGeoIfRequired();
+                  if (!geoOk) return;
+                  setUnlockError('');
+                  completeUnlock({ ...cfg, enabled: true });
+                } else {
+                  registerFailedAttempt(
+                    pickLang(
+                      effectiveLang,
+                      'نمط القفل غير صحيح. حاول مجدداً.',
+                      'Schéma incorrect. Réessayez.',
+                      'Incorrect pattern. Try again.'
+                    )
+                  );
+                }
               }}
             />
 
-            {/* Center instruction label positioned absolutely so it never displaces the left handle */}
-            <div
-              className={`pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 px-16 text-xs font-bold text-slate-100 transition-opacity duration-150 ${
-                sliderProgress > 0.2 ? 'opacity-45' : 'opacity-100'
-              }`}
-            >
-              <span className="truncate">
-                {checkingUnlock
-                  ? pickLang(effectiveLang, 'جاري التحقق...', 'Vérification...', 'Verifying...')
-                  : copy.slideTriangle}
-              </span>
-              <ChevronsRight className="h-4 w-4 shrink-0 text-emerald-400" />
-            </div>
+            <div className="flex flex-col gap-2 pt-1">
+              {pendingAction !== 'disable_guard' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPatternSettingMode((prev) => !prev);
+                    setUnlockError('');
+                  }}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900/60 text-xs font-semibold text-slate-300 transition-colors hover:bg-slate-800 hover:text-white"
+                >
+                  <Grid3x3 className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>
+                    {patternSettingMode
+                      ? pickLang(effectiveLang, 'إلغاء تغيير النمط', 'Annuler la modification', 'Cancel pattern change')
+                      : pickLang(effectiveLang, 'تغيير نمط القفل الآن', 'Modifier le schéma', 'Change pattern')}
+                  </span>
+                </button>
+              )}
 
-            {/* Right dashed triangle target slot matching handle footprint (right-1.5, h-12 w-14) */}
-            <div
-              aria-hidden="true"
-              className={`pointer-events-none absolute top-1.5 right-1.5 flex h-12 w-14 items-center justify-center rounded-xl border border-dashed transition-all duration-150 ${
-                sliderProgress >= 0.72
-                  ? 'scale-105 border-amber-400 bg-amber-400/20 text-amber-300'
-                  : 'border-slate-600/80 bg-slate-900/35 text-slate-500'
-              }`}
-            >
-              <svg viewBox="0 0 36 36" className="h-7 w-7">
-                <polygon
-                  points="8,6 30,18 8,30"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.2"
-                  strokeDasharray="3.5 3"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
+              {cfg.biometricCredId && (
+                <button
+                  type="button"
+                  disabled={checkingUnlock || lockoutSecondsLeft > 0}
+                  onClick={handleUnlockBiometric}
+                  className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/60 font-bold text-emerald-200 transition-colors hover:bg-emerald-900/70 disabled:opacity-50"
+                >
+                  <Fingerprint className="h-4 w-4 text-emerald-400" />
+                  <span>
+                    {pickLang(
+                      effectiveLang,
+                      'فتح سريع بالبصمة',
+                      'Déverrouillage rapide par empreinte',
+                      'Quick biometric unlock'
+                    )}
+                  </span>
+                </button>
+              )}
 
-            {/* Draggable Yellow Square Handle with Black Solid Triangle */}
-            <button
-              type="button"
-              disabled={checkingUnlock || lockoutSecondsLeft > 0}
-              aria-label={copy.slideTriangle}
-              onPointerDown={handleSliderPointerDown}
-              onPointerMove={handleSliderPointerMove}
-              onPointerUp={handleSliderPointerUp}
-              onPointerCancel={handleSliderPointerCancel}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  updateSliderProgress(1);
-                  void executeFullUnlockVerification();
-                }
-              }}
-              style={{
-                transform: `translate3d(${sliderProgress * sliderMaxTravel}px, 0, 0)`,
-              }}
-              className={`relative z-20 flex h-12 w-14 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-lg active:cursor-grabbing disabled:opacity-50 ${
-                isDraggingSlider
-                  ? 'transition-none scale-[1.03]'
-                  : 'transition-transform duration-150 ease-out'
-              }`}
-            >
-              <Play className="h-6 w-6 fill-slate-950 text-slate-950" />
-            </button>
+              {/* Persistence choice after unlock */}
+              <div className="mt-1 space-y-1.5">
+                <span className="block text-[11px] font-semibold text-slate-300">
+                  {copy.afterUnlock}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => updateCfg({ unlockPersistence: 'keep_open' })}
+                    className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold transition-colors ${
+                      cfg.unlockPersistence !== 'lock_2min'
+                        ? 'bg-[#059669] text-white'
+                        : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
+                    }`}
+                  >
+                    <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{copy.keepOpen}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateCfg({ unlockPersistence: 'lock_2min' })}
+                    className={`flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold transition-colors ${
+                      cfg.unlockPersistence === 'lock_2min'
+                        ? 'bg-[#059669] text-white'
+                        : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
+                    }`}
+                  >
+                    <Timer className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{copy.lock2min}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         ) : (
-          <button
-            type="button"
-            disabled={checkingUnlock || lockoutSecondsLeft > 0}
-            onClick={() => void executeFullUnlockVerification()}
-            className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#059669] px-4 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
-          >
-            <LockOpen className="h-5 w-5 shrink-0" />
-            <span>
-              {checkingUnlock
-                ? pickLang(effectiveLang, 'جاري التحقق...', 'Vérification...', 'Verifying...')
-                : pickLang(effectiveLang, 'فتح القفل', 'Déverrouiller', 'Unlock')}
-            </span>
-          </button>
-        )}
+          /* Standard Young / App Code Mode Inputs */
+          <>
+            {/* Row 1: 3 last phone digits + Postal Code (individually optional) */}
+            {(needPhoneLast3 || needPostalCode) && (
+              <div className={`grid items-end gap-3 ${needPhoneLast3 && needPostalCode ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                {needPhoneLast3 && (
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold leading-snug text-slate-300">
+                      {copy.last3Phone}
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={3}
+                      dir="ltr"
+                      value={verifyPhoneLast3}
+                      onChange={(e) =>
+                        setVerifyPhoneLast3(e.target.value.replace(/\D/g, '').slice(0, 3))
+                      }
+                      placeholder={expectedPhoneLast3.length === 3 ? '• • •' : '—'}
+                      className="font-mono-nums min-h-[46px] w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center text-base font-bold tracking-[0.35em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
 
-        {/* Biometric quick-unlock button when registered */}
-        {cfg.biometricCredId && (
-          <button
-            type="button"
-            disabled={checkingUnlock || lockoutSecondsLeft > 0}
-            onClick={handleUnlockBiometric}
-            className={`flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 font-bold text-emerald-200 transition-colors hover:bg-emerald-900/70 disabled:opacity-50 ${
-              isSeniors ? 'min-h-[54px] text-base' : 'min-h-[44px] text-xs'
-            }`}
-          >
-            <Fingerprint className="h-5 w-5 text-emerald-400" />
-            <span>
-              {pickLang(
-                effectiveLang,
-                'فتح سريع بالبصمة',
-                'Déverrouillage rapide par empreinte',
-                'Quick biometric unlock'
-              )}
-            </span>
-          </button>
-        )}
+                {needPostalCode && (
+                  <div>
+                    <label className="mb-1.5 block text-[11px] font-semibold leading-snug text-slate-300">
+                      {copy.postalLabel}
+                    </label>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      dir="ltr"
+                      value={verifyPostal}
+                      onChange={(e) =>
+                        setVerifyPostal(e.target.value.replace(/\D/g, '').slice(0, 6))
+                      }
+                      placeholder={expectedPostal.length >= 4 ? '• • • • •' : '—'}
+                      className="font-mono-nums min-h-[46px] w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center text-base font-bold tracking-[0.28em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
 
-        {/* Seniors large accessible tap button alongside dragging (when slider is enabled) */}
-        {isSeniors && needSlider && (
-          <button
-            type="button"
-            disabled={checkingUnlock || lockoutSecondsLeft > 0}
-            onClick={() => void executeFullUnlockVerification()}
-            className="flex min-h-[50px] w-full items-center justify-center gap-2 rounded-2xl bg-[#059669] text-sm font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
-          >
-            <Check className="h-5 w-5" />
-            <span>{pickLang(effectiveLang, 'تأكيد وفتح التطبيق', 'Valider et ouvrir', 'Unlock & open')}</span>
-          </button>
+            {/* Row 2: Live rotating 3-digit instant code + Entry box (optional) */}
+            {needInstantCode && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <span className="mb-1.5 block text-[11px] font-semibold text-slate-300">
+                    {copy.instantCode}
+                  </span>
+                  <div
+                    dir="ltr"
+                    className="flex min-h-[46px] items-center justify-between rounded-xl border border-slate-800 bg-[#07101f] px-3"
+                  >
+                    <span className="font-mono-nums text-base font-extrabold tracking-[0.22em] text-emerald-400">
+                      {liveInstantCode}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-400 tabular-nums">
+                      <Hourglass className="h-3.5 w-3.5" />
+                      <span>{instantSecondsLeft}s</span>
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-semibold text-slate-300">
+                    {copy.instantCode}
+                  </label>
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={3}
+                    dir="ltr"
+                    value={verifyInstantInput}
+                    onChange={(e) =>
+                      setVerifyInstantInput(e.target.value.replace(/\D/g, '').slice(0, 3))
+                    }
+                    placeholder="• • •"
+                    className="font-mono-nums min-h-[46px] w-full rounded-xl border border-slate-800 bg-[#07101f] px-3 text-center text-base font-bold tracking-[0.35em] text-white placeholder:text-slate-500 outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Row 3: Personal PIN (@••••# / #••••@) with eye toggle (optional) */}
+            {needPersonalPin && (
+              <div className="space-y-2">
+                <span className="block text-[11px] font-semibold text-slate-300">
+                  {copy.personalCodeVerify}
+                </span>
+
+                <div dir="ltr" className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      { id: 'at_hash' as PinSymbolOrder, label: '@  • • • •  #' },
+                      { id: 'hash_at' as PinSymbolOrder, label: '#  • • • •  @' },
+                    ] as const
+                  ).map((ord) => (
+                    <button
+                      key={ord.id}
+                      type="button"
+                      onClick={() => setPinOrder(ord.id)}
+                      className={`min-h-[42px] rounded-xl text-xs font-extrabold tracking-widest transition-colors ${
+                        pinOrder === ord.id
+                          ? 'bg-[#059669] text-white shadow-sm'
+                          : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
+                      }`}
+                    >
+                      {ord.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div
+                  dir="ltr"
+                  className="flex items-stretch overflow-hidden rounded-xl border border-slate-800 bg-[#07101f]"
+                >
+                  <div className="flex w-11 shrink-0 items-center justify-center border-r border-slate-800 text-base font-black text-amber-400">
+                    {activeSymStart}
+                  </div>
+                  <input
+                    type={showVerifyPin ? 'text' : 'password'}
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pinDigits}
+                    onChange={(e) => setPinDigits(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="• • • •"
+                    className="font-mono-nums min-h-[46px] min-w-0 flex-1 bg-transparent px-3 text-center text-base font-bold tracking-[0.45em] text-white placeholder:text-slate-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowVerifyPin((prev) => !prev)}
+                    aria-label={
+                      showVerifyPin
+                        ? pickLang(effectiveLang, 'إخفاء الرمز', 'Masquer', 'Hide')
+                        : pickLang(effectiveLang, 'إظهار الرمز', 'Afficher', 'Show')
+                    }
+                    className="flex w-10 shrink-0 items-center justify-center text-slate-400 hover:text-white"
+                  >
+                    {showVerifyPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                  <div className="flex w-11 shrink-0 items-center justify-center border-l border-slate-800 text-base font-black text-amber-400">
+                    {activeSymEnd}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Helpful notice when all 4 code checks are turned off */}
+            {!needPhoneLast3 && !needPostalCode && !needInstantCode && !needPersonalPin && (
+              <div className="rounded-xl border border-slate-800 bg-[#07101f] px-3 py-2.5 text-center text-xs font-medium text-slate-300">
+                {pickLang(
+                  effectiveLang,
+                  'جميع الكودات اختيارياً معطّلة حالياً — افتح التطبيق مباشرة.',
+                  'Tous les codes sont désactivés — déverrouillez directement.',
+                  'All code checks are currently turned off — unlock directly.'
+                )}
+              </div>
+            )}
+
+            {/* Row 4: Persistence choice after unlock */}
+            <div className="space-y-2">
+              <span className="block text-[11px] font-semibold text-slate-300">
+                {copy.afterUnlock}
+              </span>
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => updateCfg({ unlockPersistence: 'keep_open' })}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
+                    cfg.unlockPersistence !== 'lock_2min'
+                      ? 'bg-[#059669] text-white'
+                      : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
+                  }`}
+                >
+                  <LockOpen className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{copy.keepOpen}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => updateCfg({ unlockPersistence: 'lock_2min' })}
+                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors ${
+                    cfg.unlockPersistence === 'lock_2min'
+                      ? 'bg-[#059669] text-white'
+                      : 'border border-slate-800 bg-[#07101f] text-slate-300 hover:bg-slate-900'
+                  }`}
+                >
+                  <Timer className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{copy.lock2min}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Row 5: Yellow Triangle Slide-to-Unlock Bar (or Direct Unlock Button when slider disabled) */}
+            {needSlider ? (
+              <div
+                ref={sliderTrackRef}
+                dir="ltr"
+                className={`relative flex h-[62px] w-full items-center overflow-hidden rounded-2xl border border-emerald-700/70 bg-[#07101f] p-1.5 select-none touch-none ${
+                  lockoutSecondsLeft > 0 ? 'opacity-50' : ''
+                }`}
+              >
+                {/* Emerald trail following the yellow triangle from left to right */}
+                <div
+                  className="pointer-events-none absolute inset-y-0 left-0 bg-gradient-to-r from-emerald-600/40 via-emerald-500/20 to-amber-400/20"
+                  style={{
+                    width: `${Math.round(sliderProgress * sliderMaxTravel + 62)}px`,
+                  }}
+                />
+
+                {/* Center instruction label positioned absolutely so it never displaces the left handle */}
+                <div
+                  className={`pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 px-16 text-xs font-bold text-slate-100 transition-opacity duration-150 ${
+                    sliderProgress > 0.2 ? 'opacity-45' : 'opacity-100'
+                  }`}
+                >
+                  <span className="truncate">
+                    {checkingUnlock
+                      ? pickLang(effectiveLang, 'جاري التحقق...', 'Vérification...', 'Verifying...')
+                      : copy.slideTriangle}
+                  </span>
+                  <ChevronsRight className="h-4 w-4 shrink-0 text-emerald-400" />
+                </div>
+
+                {/* Right dashed triangle target slot matching handle footprint */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute top-1.5 right-1.5 flex h-12 w-14 items-center justify-center rounded-xl border border-dashed transition-all duration-150 ${
+                    sliderProgress >= 0.72
+                      ? 'scale-105 border-amber-400 bg-amber-400/20 text-amber-300'
+                      : 'border-slate-600/80 bg-slate-900/35 text-slate-500'
+                  }`}
+                >
+                  <svg viewBox="0 0 36 36" className="h-7 w-7">
+                    <polygon
+                      points="8,6 30,18 8,30"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.2"
+                      strokeDasharray="3.5 3"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
+
+                {/* Draggable Yellow Square Handle with Black Solid Triangle */}
+                <button
+                  type="button"
+                  disabled={checkingUnlock || lockoutSecondsLeft > 0}
+                  aria-label={copy.slideTriangle}
+                  onPointerDown={handleSliderPointerDown}
+                  onPointerMove={handleSliderPointerMove}
+                  onPointerUp={handleSliderPointerUp}
+                  onPointerCancel={handleSliderPointerCancel}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      updateSliderProgress(1);
+                      void executeFullUnlockVerification();
+                    }
+                  }}
+                  style={{
+                    transform: `translate3d(${sliderProgress * sliderMaxTravel}px, 0, 0)`,
+                  }}
+                  className={`relative z-20 flex h-12 w-14 shrink-0 touch-none select-none cursor-grab items-center justify-center rounded-xl bg-amber-400 text-slate-950 shadow-lg active:cursor-grabbing disabled:opacity-50 ${
+                    isDraggingSlider
+                      ? 'transition-none scale-[1.03]'
+                      : 'transition-transform duration-150 ease-out'
+                  }`}
+                >
+                  <Play className="h-6 w-6 fill-slate-950 text-slate-950" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={checkingUnlock || lockoutSecondsLeft > 0}
+                onClick={() => void executeFullUnlockVerification()}
+                className="flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-[#059669] px-4 text-sm font-extrabold text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <LockOpen className="h-5 w-5 shrink-0" />
+                <span>
+                  {checkingUnlock
+                    ? pickLang(effectiveLang, 'جاري التحقق...', 'Vérification...', 'Verifying...')
+                    : pickLang(effectiveLang, 'فتح القفل', 'Déverrouiller', 'Unlock')}
+                </span>
+              </button>
+            )}
+
+            {/* Biometric quick-unlock button when registered */}
+            {cfg.biometricCredId && (
+              <button
+                type="button"
+                disabled={checkingUnlock || lockoutSecondsLeft > 0}
+                onClick={handleUnlockBiometric}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-950/60 text-xs font-bold text-emerald-200 transition-colors hover:bg-emerald-900/70 disabled:opacity-50"
+              >
+                <Fingerprint className="h-5 w-5 text-emerald-400" />
+                <span>
+                  {pickLang(
+                    effectiveLang,
+                    'فتح سريع بالبصمة',
+                    'Déverrouillage rapide par empreinte',
+                    'Quick biometric unlock'
+                  )}
+                </span>
+              </button>
+            )}
+          </>
         )}
 
         {unlockError && (
@@ -1952,12 +2175,7 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
           const activeModeLabel = !cfg.enabled
             ? pickLang(effectiveLang, 'معطّل', 'Désactivé', 'Disabled')
             : isSeniorMode
-              ? pickLang(
-                  effectiveLang,
-                  cfg.biometricCredId ? 'سينيور · بصمة' : 'مود سينيور',
-                  cfg.biometricCredId ? 'Senior · Bio' : 'Mode Senior',
-                  cfg.biometricCredId ? 'Senior · Bio' : 'Senior Mode'
-                )
+              ? pickLang(effectiveLang, 'نمط القفل', 'Schéma', 'Pattern')
               : isAppCodeOnly
                 ? pickLang(effectiveLang, 'كود التطبيق', 'Code App', 'App Code')
                 : pickLang(effectiveLang, 'مود جينيور', 'Mode Junior', 'Junior Mode');
@@ -1995,7 +2213,7 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
           const ModeIcon = !cfg.enabled
             ? ShieldOff
             : isSeniorMode
-              ? Fingerprint
+              ? Grid3x3
               : isAppCodeOnly
                 ? KeyRound
                 : ShieldCheck;
@@ -2183,7 +2401,10 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
         <div
           dir={effectiveLang === 'ar' ? 'rtl' : 'ltr'}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
-          onClick={() => setModalOpen(false)}
+          onClick={() => {
+            setPendingAction(null);
+            setModalOpen(false);
+          }}
         >
           <div
             className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-6"
@@ -2229,6 +2450,14 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
                   <button
                     type="button"
                     onClick={() => {
+                      if (cfg.enabled) {
+                        setPendingAction('disable_guard');
+                        setPatternSettingMode(false);
+                        setUnlockError('');
+                        resetVerifyInputs(true);
+                        setModalStep('verify');
+                        return;
+                      }
                       const next = updateCfg({ enabled: false });
                       clearSessionUnlockProof();
                       try {
@@ -2592,16 +2821,16 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
                   </button>
                 </div>
 
-                {/* Bottom 2 Large Mode Cards: Mode jeunes vs Mode seniors */}
-                <div className="grid grid-cols-2 gap-3">
+                {/* Bottom 3 Large Mode Cards: Mode jeunes vs Mode seniors vs Code à 4 chiffres */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <button
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleChooseGuardMode('young')}
-                    className="flex flex-col items-start rounded-2xl bg-[#059669] p-4 text-start text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                    className="flex flex-col items-start rounded-2xl bg-[#059669] p-3.5 text-start text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
                   >
                     <ShieldCheck className="mb-2 h-6 w-6 shrink-0" />
-                    <span className="text-sm font-extrabold">{copy.modeYoung}</span>
+                    <span className="text-sm font-extrabold leading-tight">{copy.modeYoung}</span>
                     <span className="mt-1 text-[11px] leading-snug text-emerald-50">
                       {copy.modeYoungSub}
                     </span>
@@ -2611,12 +2840,25 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
                     type="button"
                     disabled={busyAction}
                     onClick={() => void handleChooseGuardMode('seniors')}
-                    className="flex flex-col items-start rounded-2xl bg-[#059669] p-4 text-start text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                    className="flex flex-col items-start rounded-2xl bg-[#059669] p-3.5 text-start text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
                   >
-                    <Fingerprint className="mb-2 h-6 w-6 shrink-0" />
-                    <span className="text-sm font-extrabold">{copy.modeSeniors}</span>
+                    <Grid3x3 className="mb-2 h-6 w-6 shrink-0" />
+                    <span className="text-sm font-extrabold leading-tight">{copy.modeSeniors}</span>
                     <span className="mt-1 text-[11px] leading-snug text-emerald-50">
                       {copy.modeSeniorsSub}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyAction}
+                    onClick={() => void handleChooseGuardMode('app_pin')}
+                    className="flex flex-col items-start rounded-2xl bg-[#059669] p-3.5 text-start text-white shadow-sm transition-colors hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <KeyRound className="mb-2 h-6 w-6 shrink-0" />
+                    <span className="text-sm font-extrabold leading-tight">{copy.modeAppCode}</span>
+                    <span className="mt-1 text-[11px] leading-snug text-emerald-50">
+                      {copy.modeAppCodeSub}
                     </span>
                   </button>
                 </div>
@@ -2626,7 +2868,18 @@ export const SmartGuardGate: React.FC<SmartGuardGateProps> = ({
             {/* STEP 3: DARK INTERACTIVE VERIFICATION CARD (Screenshot 3) */}
             {modalStep === 'verify' && (
               <div>
-                {renderHeaderBadge(true, () => setModalStep('setup'), true)}
+                {renderHeaderBadge(
+                  true,
+                  () => {
+                    if (pendingAction === 'disable_guard') {
+                      setPendingAction(null);
+                      setModalStep('prompt');
+                      return;
+                    }
+                    setModalStep('setup');
+                  },
+                  true
+                )}
                 {renderDarkVerifyCard()}
               </div>
             )}

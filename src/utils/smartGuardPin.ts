@@ -39,6 +39,33 @@ export const GUARD_PIN_UPDATED_EVENT = 'amigo_sg_pin_updated';
 export const OPEN_PROFILE_EVENT = 'amigo_open_profile';
 export const OPEN_SMART_GUARD_SETTINGS_EVENT = 'amigo_open_smart_guard_settings';
 export const LOCK_SMART_GUARD_NOW_EVENT = 'amigo_lock_smart_guard_now';
+export const CONFIRM_DISABLE_GUARD_EVENT = 'amigo_confirm_disable_guard';
+export const STORAGE_PATTERN_KEY = 'amigo_sg_pattern_v1';
+
+export function loadSavedPattern(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_PATTERN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveGuardPattern(pattern: string): void {
+  try {
+    localStorage.setItem(STORAGE_PATTERN_KEY, pattern);
+  } catch {
+    // ignore
+  }
+}
+
+export function verifyGuardPattern(attempt: string): boolean {
+  const saved = loadSavedPattern();
+  if (!saved) {
+    saveGuardPattern(attempt);
+    return true;
+  }
+  return saved === attempt;
+}
 
 export const DEFAULT_GUARD_CONFIG: GuardConfig = {
   enabled: false,

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Fingerprint,
+  Grid3x3,
   KeyRound,
   Lock,
   Maximize2,
@@ -12,6 +13,7 @@ import { VaultLanguage } from '../types/vault';
 import { pickLang } from '../lib/i18n';
 import {
   clearSessionUnlockProof,
+  CONFIRM_DISABLE_GUARD_EVENT,
   GUARD_PIN_UPDATED_EVENT,
   GuardConfig,
   loadGuardConfig,
@@ -108,9 +110,9 @@ export const SmartGuardHeaderControl: React.FC<SmartGuardHeaderControlProps> = (
     : isSeniorMode
       ? pickLang(
           lang,
-          cfg.biometricCredId ? 'سينيور · بصمة' : 'مود سينيور',
-          cfg.biometricCredId ? 'Senior · Bio' : 'Mode Senior',
-          cfg.biometricCredId ? 'Senior · Bio' : 'Senior Mode'
+          'نمط القفل',
+          'Schéma',
+          'Pattern'
         )
       : isAppCodeOnly
         ? pickLang(lang, 'كود التطبيق', 'Code App', 'App Code')
@@ -137,7 +139,7 @@ export const SmartGuardHeaderControl: React.FC<SmartGuardHeaderControlProps> = (
   const ModeIcon = !cfg.enabled
     ? ShieldOff
     : isSeniorMode
-      ? Fingerprint
+      ? Grid3x3
       : isAppCodeOnly
         ? KeyRound
         : ShieldCheck;
@@ -172,27 +174,11 @@ export const SmartGuardHeaderControl: React.FC<SmartGuardHeaderControlProps> = (
   };
 
   const handleDisableOrPrompt = () => {
+    setExpanded(false);
     if (cfg.enabled) {
-      const next: GuardConfig = {
-        ...cfg,
-        enabled: false,
-        failedAttempts: 0,
-        lockoutUntil: 0,
-        recoveryRequired: false,
-      };
-      saveGuardConfig(next, appName);
-      clearSessionUnlockProof();
-      try {
-        localStorage.removeItem(STORAGE_MANUAL_LOCK_KEY);
-      } catch {
-        // ignore
-      }
-      setCfg(next);
-      window.dispatchEvent(new CustomEvent(GUARD_PIN_UPDATED_EVENT));
-      setExpanded(false);
+      window.dispatchEvent(new CustomEvent(CONFIRM_DISABLE_GUARD_EVENT));
       return;
     }
-    setExpanded(false);
     window.dispatchEvent(new CustomEvent(OPEN_SMART_GUARD_SETTINGS_EVENT));
   };
 

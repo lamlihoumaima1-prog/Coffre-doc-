@@ -94,6 +94,18 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     };
   }, []);
 
+  const gatesSatisfied = !needsBarcode || barcodeApproved;
+
+  // Auto-prompt biometric verification on lock screen mount if configured
+  useEffect(() => {
+    if (biometricCredentialId && gatesSatisfied) {
+      const timer = window.setTimeout(() => {
+        void handleBiometricUnlock();
+      }, 350);
+      return () => window.clearTimeout(timer);
+    }
+  }, [biometricCredentialId, gatesSatisfied]);
+
   const checkLocationAndUnlock = useCallback(async () => {
     if (needsBarcode && !barcodeApproved) {
       setErrorMsg(
@@ -419,8 +431,6 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
     setErrorMsg('');
   };
 
-  const gatesSatisfied = !needsBarcode || barcodeApproved;
-
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center bg-slate-50 px-5 py-8 dark:bg-slate-950">
       <div className="w-full max-w-sm text-center">
@@ -719,7 +729,10 @@ export const PinLockScreen: React.FC<PinLockScreenProps> = ({
                     className="flex h-16 w-full items-center justify-center rounded-2xl border border-teal-200 bg-teal-50 text-teal-700 transition-transform active:scale-95 hover:bg-teal-100 dark:border-teal-900 dark:bg-teal-950/60 dark:text-teal-300"
                     title={pickLang(lang, 'فتح بالبصمة', 'Biométrie', 'Biometrics')}
                   >
-                    <Fingerprint className="h-6 w-6" />
+                    <svg className="h-6 w-6 stroke-[1.8]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+                      <line x1="12" x2="12.01" y1="18" y2="18" />
+                    </svg>
                   </button>
                 )}
               </div>

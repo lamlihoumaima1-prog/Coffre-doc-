@@ -119,7 +119,7 @@ export async function registerBiometricPasskey(label: string): Promise<string> {
     publicKey: {
       challenge,
       rp: {
-        name: 'MyDoc Vault Pro',
+        name: 'My Document',
         id: window.location.hostname,
       },
       user: {
@@ -133,7 +133,7 @@ export async function registerBiometricPasskey(label: string): Promise<string> {
       ],
       authenticatorSelection: {
         authenticatorAttachment: 'platform',
-        userVerification: 'required',
+        userVerification: 'preferred',
         residentKey: 'preferred',
       },
       timeout: 60000,
@@ -147,21 +147,22 @@ export async function registerBiometricPasskey(label: string): Promise<string> {
   return bufferToBase64Url(credential.rawId);
 }
 
-export async function verifyBiometricPasskey(credentialIdB64Url: string): Promise<boolean> {
+export async function verifyBiometricPasskey(credentialIdB64Url?: string): Promise<boolean> {
   const challenge = crypto.getRandomValues(new Uint8Array(32));
-  const rawId = base64UrlToUint8Array(credentialIdB64Url);
+  const rawId = credentialIdB64Url ? base64UrlToUint8Array(credentialIdB64Url) : null;
 
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge,
-      allowCredentials: [
-        {
-          id: rawId.buffer as ArrayBuffer,
-          type: 'public-key',
-          transports: ['internal'],
-        },
-      ],
-      userVerification: 'required',
+      allowCredentials: rawId
+        ? [
+            {
+              id: rawId.buffer as ArrayBuffer,
+              type: 'public-key',
+            },
+          ]
+        : undefined,
+      userVerification: 'preferred',
       timeout: 60000,
     },
   });
